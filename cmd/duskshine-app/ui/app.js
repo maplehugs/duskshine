@@ -58,41 +58,76 @@ async function load() {
   if (!timer) { refresh(); timer = setInterval(refresh, 5000); }
 }
 
-const M = "Moonlight";
-const streamSelects = [
-  ["resolution", "Resolución", [["", M], ["1280x720", "720p"], ["1920x1080", "1080p"], ["2560x1440", "1440p"], ["3840x2160", "4K"]]],
-  ["fps", "FPS", [["", M], ...[30, 60, 90, 120, 144, 165, 240].map((f) => [f, f + " fps"])]],
-  ["bitrate", "Bitrate", [["", M], ...[5, 10, 20, 30, 50, 80, 100, 150].map((b) => [b * 1000, b + " Mbps"])]],
-  ["display_mode", "Modo de ventana", [["", M], ["borderless", "Sin bordes"], ["fullscreen", "Pantalla completa"], ["windowed", "Ventana"]]],
-  ["codec", "Códec", [["", M], ["auto", "Automático"], ["H.264", "H.264"], ["HEVC", "HEVC (H.265)"], ["AV1", "AV1"]]],
-  ["decoder", "Decodificador", [["", M], ["auto", "Automático"], ["hardware", "Hardware"], ["software", "Software"]]],
-  ["audio", "Audio", [["", M], ["stereo", "Estéreo"], ["5.1-surround", "5.1"], ["7.1-surround", "7.1"]]],
-  ["system_keys", "Atajos del sistema (Alt+Tab, Win)", [["", M], ["never", "Nunca"], ["fullscreen", "En pantalla completa"], ["always", "Siempre"]]],
-];
-const streamToggles = [
-  ["vsync", "V-Sync"], ["frame-pacing", "Frame pacing"], ["hdr", "HDR"], ["yuv444", "YUV 4:4:4 (texto más nítido)"],
-  ["performance-overlay", "Estadísticas en pantalla"], ["game-optimization", "Optimizar ajustes del juego"],
-  ["audio-on-host", "Sonido también en el host"], ["mute-on-focus-loss", "Silenciar al cambiar de ventana"],
-  ["absolute-mouse", "Mouse para escritorio remoto"], ["multi-controller", "Varios controles"],
-  ["keep-awake", "No apagar la pantalla"], ["quit-after", "Cerrar la app del host al salir"],
-  ["mouse-buttons-swap", "Invertir botones del mouse"], ["reverse-scroll-direction", "Invertir scroll"],
-  ["swap-gamepad-buttons", "Botones estilo Nintendo"], ["background-gamepad", "Control en segundo plano"],
+const M = "Como en Moonlight";
+const YN = [["", M], ["on", "Sí"], ["off", "No"]];
+// [key, label, hint, options]; keys with a "t:" prefix are Moonlight on/off flags
+const clientGroups = [
+  ["Video", [
+    ["resolution", "Resolución", "La del stream; Moonlight escala a tu pantalla.", [["", M], ["1280x720", "720p"], ["1920x1080", "1080p"], ["2560x1440", "1440p"], ["3840x2160", "4K"]]],
+    ["fps", "FPS", "", [["", M], ...[30, 60, 90, 120, 144, 165, 240].map((f) => [f, f + " fps"])]],
+    ["bitrate", "Bitrate", "Más alto se ve mejor pero necesita más internet en los dos lados.", [["", M], ...[5, 10, 15, 20, 30, 50, 80, 100, 150].map((b) => [b * 1000, b + " Mbps"])]],
+    ["codec", "Códec", "H.264 es el más compatible; HEVC y AV1 se ven mejor con menos bitrate.", [["", M], ["auto", "Automático"], ["H.264", "H.264"], ["HEVC", "HEVC (H.265)"], ["AV1", "AV1"]]],
+    ["decoder", "Decodificador", "Usa Software si ves la imagen corrupta con Hardware.", [["", M], ["auto", "Automático"], ["hardware", "Hardware"], ["software", "Software"]]],
+    ["t:hdr", "HDR", "", YN],
+    ["t:yuv444", "YUV 4:4:4", "Texto más nítido, usa más bitrate.", YN],
+  ]],
+  ["Pantalla", [
+    ["display_mode", "Modo de ventana", "", [["", M], ["borderless", "Sin bordes"], ["fullscreen", "Pantalla completa"], ["windowed", "Ventana"]]],
+    ["t:vsync", "V-Sync", "", YN],
+    ["t:frame-pacing", "Frame pacing", "Más fluido a cambio de un poco de latencia.", YN],
+    ["t:performance-overlay", "Estadísticas en pantalla", "También con Ctrl+Alt+Shift+S durante el stream.", YN],
+    ["t:keep-awake", "No apagar la pantalla", "", YN],
+  ]],
+  ["Audio", [
+    ["audio", "Canales", "", [["", M], ["stereo", "Estéreo"], ["5.1-surround", "5.1"], ["7.1-surround", "7.1"]]],
+    ["t:audio-on-host", "Sonido también en el host", "", YN],
+    ["t:mute-on-focus-loss", "Silenciar al cambiar de ventana", "", YN],
+  ]],
+  ["Mouse y teclado", [
+    ["t:absolute-mouse", "Mouse para escritorio remoto", "Sí para trabajar, No para juegos en primera persona.", YN],
+    ["system_keys", "Atajos del sistema", "Mandar Alt+Tab, Win, etc. a la otra pc.", [["", M], ["never", "Nunca"], ["fullscreen", "En pantalla completa"], ["always", "Siempre"]]],
+    ["t:mouse-buttons-swap", "Invertir botones del mouse", "", YN],
+    ["t:reverse-scroll-direction", "Invertir scroll", "", YN],
+  ]],
+  ["Controles", [
+    ["t:multi-controller", "Varios controles", "", YN],
+    ["t:swap-gamepad-buttons", "Botones estilo Nintendo", "Intercambia A/B y X/Y.", YN],
+    ["t:background-gamepad", "Control en segundo plano", "Sigue mandando el control aunque la ventana no esté enfocada.", YN],
+  ]],
+  ["Sesión", [
+    ["t:game-optimization", "Optimizar ajustes del juego", "", YN],
+    ["t:quit-after", "Cerrar la app del host al salir", "", YN],
+  ]],
 ];
 const hostSelects = [
-  ["encoder", "Encoder", [["", "Automático"], ["nvenc", "NVIDIA NVENC"], ["vaapi", "VA-API (AMD/Intel, Linux)"], ["amdvce", "AMD AMF (Windows)"], ["quicksync", "Intel QuickSync"], ["software", "Software (CPU)"]]],
-  ["capture", "Captura", [["", "Automática"], ["kms", "KMS (Linux)"], ["wlr", "wlroots (Linux)"], ["portal", "XDG portal (Linux)"], ["x11", "X11 (Linux)"], ["nvfbc", "NvFBC (Linux)"], ["ddx", "Desktop Duplication (Windows)"], ["wgc", "Windows Graphics Capture"]]],
+  ["encoder", "Encoder", "Automático elige la gráfica.", [["", "Automático"], ["nvenc", "NVIDIA NVENC"], ["vaapi", "VA-API (AMD/Intel, Linux)"], ["amdvce", "AMD AMF (Windows)"], ["quicksync", "Intel QuickSync"], ["software", "Software (CPU)"]]],
+  ["capture", "Captura", "Cómo se lee la pantalla. Automática casi siempre está bien.", [["", "Automática"], ["kms", "KMS (Linux)"], ["wlr", "wlroots (Linux)"], ["portal", "XDG portal (Linux)"], ["x11", "X11 (Linux)"], ["nvfbc", "NvFBC (Linux)"], ["ddx", "Desktop Duplication (Windows)"], ["wgc", "Windows Graphics Capture"]]],
 ];
 
-function selectRow(label, opts, value, onchange) {
-  const row = document.createElement("div");
-  row.className = "row";
-  const l = document.createElement("span"); l.textContent = label;
+function row(label, hint, control) {
+  const r = document.createElement("div");
+  r.className = "row";
+  const t = document.createElement("div");
+  t.className = "lbl";
+  const l = document.createElement("span"); l.textContent = label; t.append(l);
+  if (hint) { const h = document.createElement("small"); h.textContent = hint; t.append(h); }
+  r.append(t, control);
+  return r;
+}
+
+function select(opts, value, onchange) {
   const sel = document.createElement("select");
   for (const [v, t] of opts) sel.append(new Option(t, v));
   sel.value = value == null || value === 0 ? "" : String(value);
   sel.onchange = () => onchange(sel.value);
-  row.append(l, sel);
-  return row;
+  return sel;
+}
+
+function group(box, title) {
+  const g = document.createElement("div"); g.className = "group";
+  const h = document.createElement("h3"); h.textContent = title; g.append(h);
+  box.append(g);
+  return g;
 }
 
 function renderSettings() {
@@ -100,50 +135,36 @@ function renderSettings() {
   const sp = Object.assign({}, state.stream); sp.toggles = Object.assign({}, sp.toggles || {});
   const box = $("stream-opts"); box.innerHTML = "";
   const saveS = () => go().SaveStream(sp).then(() => toast("Guardado"), (e) => toast(errText(e), true));
-  for (const [k, label, opts] of streamSelects) {
-    box.append(selectRow(label, opts, sp[k], (v) => {
-      sp[k] = k === "fps" || k === "bitrate" ? Number(v) : v;
-      saveS();
-    }));
-  }
-  const h = document.createElement("h3"); h.textContent = "Opciones"; box.append(h);
-  for (const [k, label] of streamToggles) {
-    const row = document.createElement("div"); row.className = "row";
-    const l = document.createElement("span"); l.textContent = label;
-    const seg = document.createElement("div"); seg.className = "seg";
-    const cur = k in sp.toggles ? (sp.toggles[k] ? "on" : "off") : "";
-    for (const [v, t] of [["", M], ["on", "Sí"], ["off", "No"]]) {
-      const b = document.createElement("button");
-      b.textContent = t; b.className = v === cur ? "on" : "";
-      b.onclick = () => {
-        if (v === "") delete sp.toggles[k]; else sp.toggles[k] = v === "on";
-        saveS().then(load);
-      };
-      seg.append(b);
+  for (const [title, items] of clientGroups) {
+    const g = group(box, title);
+    for (const [k, label, hint, opts] of items) {
+      let cur, set;
+      if (k.startsWith("t:")) {
+        const f = k.slice(2);
+        cur = f in sp.toggles ? (sp.toggles[f] ? "on" : "off") : "";
+        set = (v) => { if (v === "") delete sp.toggles[f]; else sp.toggles[f] = v === "on"; };
+      } else {
+        cur = sp[k];
+        set = (v) => (sp[k] = k === "fps" || k === "bitrate" ? Number(v) : v);
+      }
+      g.append(row(label, hint, select(opts, cur, (v) => { set(v); saveS(); })));
     }
-    row.append(l, seg); box.append(row);
   }
 
   const hp = Object.assign({}, state.hostPrefs);
   const hb = $("host-opts"); hb.innerHTML = "";
   const saveH = () => go().SaveHostPrefs(hp).then(() => toast(state.hosting ? "Guardado, Sunshine reiniciado" : "Guardado"), (e) => toast(errText(e), true));
-  const disp = [["", "Predeterminada de Sunshine"], ...(state.displays || []).map((d) => [d.id, d.name])];
+  const g = group(hb, "Pantalla y captura");
+  const disp = [["", "Predeterminada"], ...(state.displays || []).map((d) => [d.id, d.name])];
   if (hp.display && !disp.some(([v]) => v === hp.display)) disp.push([hp.display, hp.display]);
-  hb.append(selectRow("Pantalla", disp, hp.display, (v) => { hp.display = v; saveH(); }));
-  if (!state.hosting) {
-    const p = document.createElement("p"); p.className = "muted small";
-    p.textContent = "Activa Hosting para ver la lista de pantallas. Desde la otra pc también puedes elegir la pantalla antes de conectarte.";
-    hb.append(p);
-  }
-  for (const [k, label, opts] of hostSelects) hb.append(selectRow(label, opts, hp[k], (v) => { hp[k] = v; saveH(); }));
+  g.append(row("Pantalla", state.hosting ? "La que ven tus otras computadoras. También se elige al conectarse." : "Activa Hosting para ver tus pantallas.",
+    select(disp, hp.display, (v) => { hp.display = v; saveH(); })));
+  for (const [k, label, hint, opts] of hostSelects) g.append(row(label, hint, select(opts, hp[k], (v) => { hp[k] = v; saveH(); })));
   if (state.panel) {
-    const row = document.createElement("div"); row.className = "row";
-    const l = document.createElement("span");
-    l.textContent = "Panel avanzado de Sunshine (apps, audio, bitrate máximo…) · usuario " + state.panel.User + " · contraseña " + state.panel.Pass;
-    l.style.userSelect = "text";
-    const b = document.createElement("button"); b.className = "btn ghost"; b.textContent = "Abrir";
+    const a = group(hb, "Avanzado");
+    const b = document.createElement("button"); b.className = "btn ghost"; b.textContent = "Abrir panel";
     b.onclick = () => window.runtime.BrowserOpenURL(state.panel.URL);
-    row.append(l, b); hb.append(row);
+    a.append(row("Panel de Sunshine", "Apps, audio, bitrate máximo y todo lo demás. Usuario " + state.panel.User + ", contraseña " + state.panel.Pass, b));
   }
 }
 
@@ -223,6 +244,11 @@ $("s-logout").onclick = async () => { await go().Logout(); devices = []; load();
 $("host-toggle").onchange = (e) => setHost(e.target.checked);
 $("s-host").onchange = (e) => setHost(e.target.checked);
 $("refresh").onclick = refresh;
+document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
+  document.querySelectorAll(".tab").forEach((u) => u.classList.toggle("active", u === t));
+  document.querySelectorAll(".tabpane").forEach((p) => (p.hidden = p.id !== "tab-" + t.dataset.tab));
+}));
+document.querySelectorAll("[data-url]").forEach((b) => (b.onclick = () => window.runtime.BrowserOpenURL(b.dataset.url)));
 $("s-moonlight").onclick = () => go().OpenMoonlight().catch((e) => toast(errText(e), true));
 $("search").oninput = render;
 document.querySelectorAll(".nav").forEach((n) => (n.onclick = () => {

@@ -7,6 +7,8 @@ password, your machines show up in a list, and you click one to start
 streaming. There are no ports to forward, no PINs to type and no
 Sunshine web panel to deal with.
 
+![The duskshine app: your computers and a Connect button](docs/computers.png)
+
 > **Status: early alpha.** The desktop app (Windows portable, Linux), the
 > CLI and the Android client work. Expect rough edges.
 
@@ -42,6 +44,10 @@ stream keeps working even if the server goes down.
    installed; it reuses your Sunshine apps and settings).
 3. On another computer or your phone, pick that computer and press
    **Connect**. If it has several monitors or apps, choose one on its card.
+
+| Client settings | Host settings |
+| --- | --- |
+| ![](docs/settings-client.png) | ![](docs/settings-host.png) |
 
 Settings has Moonlight's stream options (resolution, fps, bitrate, codec,
 HDR...) and Sunshine's host options (monitor, encoder, capture). Anything

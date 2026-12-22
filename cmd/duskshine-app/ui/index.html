@@ -71,28 +71,58 @@
     <!-- settings -->
     <div class="page" id="page-settings" hidden>
       <header class="top"><h1>Ajustes</h1></header>
-      <div class="panel">
-        <h2>Cuenta</h2>
-        <div class="row"><span>Email</span><b id="s-email"></b></div>
-        <div class="row"><span>Servidor</span><b id="s-server"></b></div>
-        <div class="row"><span>Esta computadora</span><b id="s-name"></b></div>
-        <div class="row actions">
-          <button class="btn ghost" id="s-portal">Administrar cuenta</button>
-          <button class="btn danger" id="s-logout">Cerrar sesión</button>
+      <nav class="tabs">
+        <button class="tab active" data-tab="account">Cuenta</button>
+        <button class="tab" data-tab="client">Cliente</button>
+        <button class="tab" data-tab="host">Host</button>
+        <button class="tab" data-tab="about">Acerca de</button>
+      </nav>
+
+      <div class="tabpane" id="tab-account">
+        <div class="group">
+          <h3>Cuenta</h3>
+          <div class="row"><div class="lbl"><span>Email</span></div><b id="s-email"></b></div>
+          <div class="row"><div class="lbl"><span>Servidor</span></div><b id="s-server"></b></div>
+          <div class="row"><div class="lbl"><span>Esta computadora</span><small>Así la ven tus otras computadoras.</small></div><b id="s-name"></b></div>
+        </div>
+        <div class="group">
+          <h3>Administrar</h3>
+          <div class="row"><div class="lbl"><span>Dispositivos y contraseña</span><small>Se abren en la página del servidor.</small></div><button class="btn ghost" id="s-portal">Abrir</button></div>
+          <div class="row"><div class="lbl"><span>Cerrar sesión</span><small>Esta computadora sale de tu cuenta.</small></div><button class="btn danger" id="s-logout">Cerrar sesión</button></div>
         </div>
       </div>
-      <div class="panel">
-        <h2>Cliente <span class="muted small">· Moonlight</span></h2>
-        <p class="muted small">Lo que dejes en <b>Moonlight</b> usa lo que ya tengas configurado allá.</p>
+
+      <div class="tabpane" id="tab-client" hidden>
+        <p class="muted small intro">Ajustes de Moonlight al conectarte a otra computadora. <b>Como en Moonlight</b> deja lo que ya tengas configurado allá.</p>
         <div id="stream-opts"></div>
-        <div class="row actions"><button class="btn ghost" id="s-moonlight">Abrir Moonlight (todos sus ajustes)</button></div>
+        <div class="group">
+          <h3>Más</h3>
+          <div class="row"><div class="lbl"><span>Todos los ajustes de Moonlight</span><small>Mapeo de controles, idioma y lo demás.</small></div><button class="btn ghost" id="s-moonlight">Abrir Moonlight</button></div>
+        </div>
       </div>
-      <div class="panel">
-        <h2>Hosting <span class="muted small">· Sunshine</span></h2>
-        <div class="row"><span>Permitir conexiones a esta computadora</span><label class="switch"><input type="checkbox" id="s-host"><span></span></label></div>
-        <p class="muted small">Solo las computadoras de tu cuenta pueden conectarse. Se queda activado la próxima vez que abras duskshine. Usa tus apps y tu configuración de Sunshine si ya lo tenías instalado.</p>
+
+      <div class="tabpane" id="tab-host" hidden>
+        <div class="group">
+          <h3>Hosting</h3>
+          <div class="row"><div class="lbl"><span>Permitir conexiones a esta computadora</span><small>Solo tus computadoras pueden conectarse. Sigue activado la próxima vez que abras duskshine.</small></div><label class="switch"><input type="checkbox" id="s-host"><span></span></label></div>
+          <p class="error" id="s-hosterr" hidden></p>
+        </div>
         <div id="host-opts"></div>
-        <p class="error" id="s-hosterr" hidden></p>
+        <p class="muted small intro">Usa tus apps y tu configuración de Sunshine si ya lo tenías instalado.</p>
+      </div>
+
+      <div class="tabpane" id="tab-about" hidden>
+        <div class="group">
+          <h3>duskshine</h3>
+          <div class="row"><div class="lbl"><span>Código fuente</span><small>Libre y abierto, GPL-3.0.</small></div><button class="btn ghost" data-url="https://github.com/maplehugs/duskshine">GitHub</button></div>
+          <div class="row"><div class="lbl"><span>Reportar un problema</span></div><button class="btn ghost" data-url="https://github.com/maplehugs/duskshine/issues">Abrir</button></div>
+        </div>
+        <div class="group">
+          <h3>Hecho con</h3>
+          <div class="row"><div class="lbl"><span>Sunshine</span><small>Host de streaming, LizardByte.</small></div><button class="btn ghost" data-url="https://github.com/LizardByte/Sunshine">Ver</button></div>
+          <div class="row"><div class="lbl"><span>Moonlight</span><small>Cliente de streaming.</small></div><button class="btn ghost" data-url="https://moonlight-stream.org">Ver</button></div>
+          <div class="row"><div class="lbl"><span>Tailscale y headscale</span><small>La red privada entre tus equipos.</small></div><button class="btn ghost" data-url="https://github.com/juanfont/headscale">Ver</button></div>
+        </div>
       </div>
     </div>
   </div>

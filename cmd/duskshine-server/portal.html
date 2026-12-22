@@ -157,6 +157,18 @@
   footer.ft .wrap span { flex: 1; }
   footer.ft a { color: var(--dim); }
   @media (max-width: 900px) { .hero { grid-template-columns: 1fr; padding-top: 32px; } .hero h1 { font-size: 38px; } .feats, .steps, .dls { grid-template-columns: 1fr; } .top nav { display: none; } }
+  .shot { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .shot .tb { height: 30px; background: #0b0c0f; display: flex; align-items: center; gap: 7px; padding: 0 12px; }
+  .shot .tb i { width: 10px; height: 10px; border-radius: 50%; background: #2a2c34; }
+  .shot .tb span { margin-left: 8px; font-size: 12px; color: var(--dim); }
+  .shot img, .shot video { display: block; width: 100%; height: auto; }
+  .hero-shot { box-shadow: 0 30px 60px rgba(0,0,0,.35); }
+  .video { max-width: 960px; margin: 0 auto 34px; box-shadow: 0 30px 60px rgba(0,0,0,.35); }
+  .gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  .gallery figure { margin: 0; }
+  .gallery figcaption { margin-top: 12px; color: var(--dim); font-size: 14px; }
+  .gallery figcaption b { color: var(--text); font-weight: 600; }
+  @media (max-width: 900px) { .gallery { grid-template-columns: 1fr; } }
 </style>
 {{if .CaptchaScript}}<script src="{{.CaptchaScript}}" async defer></script>{{end}}
 </head>
@@ -164,7 +176,7 @@
 {{if eq .Page "home"}}
 <header class="top">
   <a class="brand" href="/"><span class="mark"></span>duskshine</a>
-  <nav><a href="#descargar">Descargar</a><a href="#como">Cómo funciona</a><a href="https://github.com/maplehugs/duskshine">GitHub</a></nav>
+  <nav><a href="#app">La app</a><a href="#descargar">Descargar</a><a href="#como">Cómo funciona</a><a href="https://github.com/maplehugs/duskshine">GitHub</a></nav>
   {{if .Email}}<a class="btn" href="/account">Tu cuenta</a>{{else}}<a class="link" href="/login">Iniciar sesión</a>{{if .SignupOpen}}<a class="btn primary" href="/signup">Crear cuenta</a>{{end}}{{end}}
 </header>
 <div class="wrap">
@@ -178,22 +190,27 @@
       </div>
       <p class="note">Sin abrir puertos ni configurar el router. Código abierto.</p>
     </div>
-    <div class="mock" aria-hidden="true">
-      <div class="tb"><i></i><i></i><i></i></div>
-      <div class="in">
-        <div class="rl"><b></b><i></i><i></i></div>
-        <div class="ct">
-          <h4>Computadoras</h4>
-          <div class="hostrow"><span>Hosting activado</span><div class="sw"></div></div>
-          <div class="pcs">
-            <div class="pc"><div class="th"><i></i></div><div class="bd"><b>pc-gamer</b><small>Lista para conectar</small><div class="go"></div></div></div>
-            <div class="pc off"><div class="th"><i></i></div><div class="bd"><b>laptop-oficina</b><small>Desconectada</small><div class="go"></div></div></div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <div class="shot hero-shot"><div class="tb"><i></i><i></i><i></i><span>duskshine</span></div><img src="/static/computers.webp" width="1100" height="700" alt="La app de duskshine con la lista de computadoras y el botón Conectar"></div>
   </div>
 </div>
+
+<section class="band" id="app">
+  <div class="wrap">
+    <p class="eyebrow">La app</p>
+    <h2>Abres, eliges tu pc y te conectas.</h2>
+    <p class="sub">Tus computadoras en una lista. La primera vez se emparejan solas y después es un clic.</p>
+    <div class="shot video"><div class="tb"><i></i><i></i><i></i><span>duskshine</span></div>
+      <video src="/static/tour.mp4" autoplay muted loop playsinline width="1100" height="700" poster="/static/computers.webp"></video></div>
+    <div class="gallery">
+      <figure><div class="shot"><img src="/static/connecting.webp" loading="lazy" width="1100" height="700" alt="Conectándose a una computadora, eligiendo el monitor"></div>
+        <figcaption><b>Elige el monitor.</b> Si la otra pc tiene varias pantallas, escoges cuál ver antes de conectarte.</figcaption></figure>
+      <figure><div class="shot"><img src="/static/settings-client.webp" loading="lazy" width="1100" height="700" alt="Ajustes del cliente: resolución, fps, bitrate y códec"></div>
+        <figcaption><b>Todo Moonlight.</b> Resolución, fps, bitrate, códec, HDR, mouse y controles, con una explicación en cada opción.</figcaption></figure>
+      <figure><div class="shot"><img src="/static/settings-host.webp" loading="lazy" width="1100" height="700" alt="Ajustes del host: hosting, pantalla, encoder y captura"></div>
+        <figcaption><b>Hostea con un switch.</b> Pantalla, encoder y captura de Sunshine, y su panel completo si lo necesitas.</figcaption></figure>
+    </div>
+  </div>
+</section>
 
 <section class="band shade">
   <div class="wrap">

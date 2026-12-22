@@ -139,6 +139,9 @@ func (s *server) endSessions(email string, keep string) {
 //go:embed portal.html
 var portalFS embed.FS
 
+//go:embed static
+var staticFS embed.FS
+
 var portalTmpl = template.Must(template.New("").Funcs(template.FuncMap{
 	"since": func(t time.Time) string {
 		if t.IsZero() {
@@ -204,7 +207,7 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, p page, code int
 	}
 	p.Captcha.Secret = "" // never rendered
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src "+script+
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; script-src "+script+
 		"; frame-src "+frames+"; connect-src "+script+"; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(code)
@@ -217,6 +220,11 @@ func (s *server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, page{Page: "home", Title: "Tus computadoras, desde cualquier lado", Email: s.who(r)}, http.StatusOK)
 	})
+	static := http.FileServerFS(staticFS)
+	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		static.ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("GET /signup", s.signupPage)
 	mux.HandleFunc("POST /signup", s.post(s.signupPage))
 	mux.HandleFunc("GET /login", s.loginPage)
