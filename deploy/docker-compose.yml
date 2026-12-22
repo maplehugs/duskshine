@@ -1,0 +1,31 @@
+# duskshine server: `./setup.sh` once, then `docker compose up -d`.
+# Put HTTPS in front of port 8000 (Caddy/nginx) and open UDP 3478 for the relay's STUN.
+services:
+  headscale:
+    image: headscale/headscale:0.29.8
+    command: serve
+    restart: unless-stopped
+    environment:
+      HEADSCALE_SERVER_URL: ${PUBLIC_URL:-http://127.0.0.1:8000}
+    volumes:
+      - ./headscale:/etc/headscale:ro
+      - headscale-data:/var/lib/headscale
+    ports:
+      - "3478:3478/udp"
+
+  server:
+    build: ..
+    restart: unless-stopped
+    depends_on: [headscale]
+    environment:
+      HEADSCALE_URL: http://headscale:8080
+      HEADSCALE_API_KEY: ${HEADSCALE_API_KEY:?run ./setup.sh first}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+    volumes:
+      - server-data:/data
+    ports:
+      - "${LISTEN:-127.0.0.1:8000}:8000"
+
+volumes:
+  headscale-data:
+  server-data:

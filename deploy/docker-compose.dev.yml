@@ -1,0 +1,7 @@
+# Local testing without HTTPS: the embedded relay needs TLS, so borrow Tailscale's public relays.
+# docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+services:
+  headscale:
+    environment:
+      HEADSCALE_DERP_SERVER_ENABLED: "false"
+      HEADSCALE_DERP_URLS: https://controlplane.tailscale.com/derpmap/default
