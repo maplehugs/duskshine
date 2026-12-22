@@ -1,0 +1,52 @@
+# Builds every release from source on GitHub's runners, so each published
+# binary can be traced back to a commit in this repository.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build Windows app and CLI
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          go build -trimpath -tags desktop,production -ldflags "-H windowsgui" -o dist/duskshine.exe ./cmd/duskshine-app
+          go build -trimpath -o dist/duskshine-cli.exe ./cmd/duskshine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: duskshine-windows-unsigned
+          path: dist/
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build Linux app, CLI and server
+        run: |
+          mkdir -p dist
+          go build -trimpath -tags desktop,production,webkit2_41 -o dist/duskshine ./cmd/duskshine-app
+          go build -trimpath -o dist/duskshine-cli ./cmd/duskshine
+          go build -trimpath -o dist/duskshine-server ./cmd/duskshine-server
+      - run: go test ./...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: duskshine-linux
+          path: dist/

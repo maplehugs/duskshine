@@ -105,6 +105,39 @@ gomobile bind -target android/arm64,android/amd64 -androidapi 24 \
 - Email verification and password reset.
 - Sharing a machine with another account.
 
+## Code signing policy
+
+Windows releases are built from this repository by GitHub Actions
+([release workflow](.github/workflows/release.yml)). We have applied for
+free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org). Until that is
+approved the Windows executables are unsigned, and some antivirus programs
+may flag them.
+
+- Committers and reviewers: [maplehugs](https://github.com/maplehugs)
+- Approvers: [maplehugs](https://github.com/maplehugs)
+
+Only binaries built from this repository's source are signed. Bundled
+third-party programs (Moonlight) stay signed or unsigned as their
+upstream publishes them.
+
+## Privacy policy
+
+duskshine sends no telemetry. Tailscale's log upload is turned off in
+the code.
+
+The app only talks to the duskshine server that you pick at sign-in, and
+to your own devices. The default is https://ds.5maple.com and you can
+use your own. The server stores your email, a bcrypt hash of your
+password, your device names, and the network addresses your devices use
+to find each other. It does not see the stream. Video, audio and input go
+directly between your devices, end-to-end encrypted with WireGuard; only
+if a direct path fails do they go through the server's encrypted relay.
+You can remove devices or your account on the server's web page.
+
+The program does not transfer any other information to other networked
+systems unless the user or the person operating it specifically asks it to.
+
 ## License
 
 GPL-3.0. Sunshine and Moonlight are GPL-3.0. tsnet and headscale are
