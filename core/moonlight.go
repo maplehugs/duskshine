@@ -14,16 +14,40 @@ import (
 	"time"
 )
 
+// ErrNoMoonlight means there is nothing here to connect with.
+var ErrNoMoonlight = errors.New("Moonlight is not installed")
+
 func moonlight() (string, error) {
-	return findBin("DUSKSHINE_MOONLIGHT", "moonlight", `C:\Program Files\Moonlight Game Streaming\Moonlight.exe`)
+	p, err := findBin("DUSKSHINE_MOONLIGHT", "moonlight", `C:\Program Files\Moonlight Game Streaming\Moonlight.exe`)
+	if err != nil {
+		return "", ErrNoMoonlight
+	}
+	return p, nil
 }
 
+// HasMoonlight reports whether this computer can connect to others.
+func HasMoonlight() bool { _, err := moonlight(); return err == nil }
+
+// Stage is how far a connection has got.
+type Stage string
+
+const (
+	StageConnecting Stage = "connecting"
+	StagePairing    Stage = "pairing" // only the first time with each host
+	StageStreaming  Stage = "streaming"
+)
+
 // Connect forwards peer to loopback, pairs Moonlight with it if needed (the
-// host agent types the PIN for us) and streams app until Moonlight exits.
-func (n *Node) Connect(ctx context.Context, peer Peer, app string, prefs StreamPrefs) error {
+// host agent types the PIN for us) and streams app until Moonlight exits or
+// ctx ends. stage, if not nil, is told about progress.
+func (n *Node) Connect(ctx context.Context, peer Peer, app string, prefs StreamPrefs, stage func(Stage)) error {
+	if stage == nil {
+		stage = func(Stage) {}
+	}
+	stage(StageConnecting)
 	ml, err := moonlight()
 	if err != nil {
-		return fmt.Errorf("Moonlight not found: %w", err)
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -38,21 +62,29 @@ func (n *Node) Connect(ctx context.Context, peer Peer, app string, prefs StreamP
 	addr := MoonlightAddr(lo, base)
 
 	// `list` only works against a host we're paired with
-	if exec.CommandContext(ctx, ml, "list", addr).Run() != nil {
+	apps, err := quiet(exec.CommandContext(ctx, ml, "list", addr)).Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		stage(StagePairing)
 		if err := n.pair(ctx, ml, addr, peer); err != nil {
 			return err
 		}
-	}
-	if app == "" {
-		out, err := exec.CommandContext(ctx, ml, "list", addr).Output()
-		if err != nil {
+		if apps, err = quiet(exec.CommandContext(ctx, ml, "list", addr)).Output(); err != nil {
 			return fmt.Errorf("listing apps: %w", err)
 		}
-		app = pickApp(string(out))
 	}
+	if app == "" {
+		app = pickApp(string(apps))
+	}
+	stage(StageStreaming)
 	cmd := exec.CommandContext(ctx, ml, append(append([]string{"stream"}, prefs.Args()...), addr, app)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	if err := cmd.Run(); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("Moonlight closed with an error: %w", err)
+	}
+	return ctx.Err()
 }
 
 // pickApp chooses from `moonlight list` output (CRLF on Windows): the plain
@@ -64,7 +96,7 @@ func pickApp(list string) string {
 		if l == "" {
 			continue
 		}
-		if strings.EqualFold(l, DesktopApp) || strings.EqualFold(l, "Desktop") {
+		if strings.EqualFold(l, DesktopApp) || strings.EqualFold(l, "Escritorio") {
 			return l
 		}
 		if first == "" {
@@ -142,34 +174,61 @@ var (
 	resRe = regexp.MustCompile(`^\d{3,5}x\d{3,5}$`)
 )
 
-// Args turns the prefs into moonlight flags, dropping anything not on the allowlists.
-func (p StreamPrefs) Args() []string {
-	// Moonlight sees a 127.x address and would pick LAN-sized packets, but the
-	// host is across the internet inside a 1280-MTU tunnel: keep each video
-	// packet in one tunnel packet, as Moonlight itself does for remote hosts.
-	a := []string{"--packet-size", "1024"}
-	if resRe.MatchString(p.Resolution) {
-		a = append(a, "--resolution", p.Resolution)
+// DefaultStream is what a fresh install streams with: Moonlight's own defaults.
+var DefaultStream = StreamPrefs{Resolution: "1920x1080", FPS: 60, Bitrate: 20000, DisplayMode: "borderless",
+	Codec: "auto", Decoder: "auto", Audio: "stereo", SystemKeys: "never",
+	Toggles: map[string]bool{"vsync": true, "game-optimization": true, "multi-controller": true, "keep-awake": true}}
+
+// Filled returns p with every option set, using the default where p has nothing
+// or something Moonlight wouldn't take.
+func (p StreamPrefs) Filled() StreamPrefs {
+	d := DefaultStream
+	if !resRe.MatchString(p.Resolution) {
+		p.Resolution = d.Resolution
 	}
-	if p.FPS >= 10 && p.FPS <= 500 {
-		a = append(a, "--fps", strconv.Itoa(p.FPS))
+	if p.FPS < 10 || p.FPS > 500 {
+		p.FPS = d.FPS
 	}
-	if p.Bitrate >= 500 && p.Bitrate <= 500000 {
-		a = append(a, "--bitrate", strconv.Itoa(p.Bitrate))
+	if p.Bitrate < 500 || p.Bitrate > 500000 {
+		p.Bitrate = d.Bitrate
 	}
-	for flag, v := range map[string]string{"display-mode": p.DisplayMode, "video-codec": p.Codec,
-		"video-decoder": p.Decoder, "audio-config": p.Audio, "capture-system-keys": p.SystemKeys} {
-		if slices.Contains(streamChoices[flag], v) {
-			a = append(a, "--"+flag, v)
+	for _, c := range []struct {
+		flag string
+		v    *string
+		def  string
+	}{{"display-mode", &p.DisplayMode, d.DisplayMode}, {"video-codec", &p.Codec, d.Codec}, {"video-decoder", &p.Decoder, d.Decoder},
+		{"audio-config", &p.Audio, d.Audio}, {"capture-system-keys", &p.SystemKeys, d.SystemKeys}} {
+		if !slices.Contains(streamChoices[c.flag], *c.v) {
+			*c.v = c.def
 		}
 	}
+	all := map[string]bool{}
 	for _, t := range StreamToggles {
-		if on, ok := p.Toggles[t]; ok {
-			if on {
-				a = append(a, "--"+t)
-			} else {
-				a = append(a, "--no-"+t)
-			}
+		on, ok := p.Toggles[t]
+		all[t] = ok && on || !ok && d.Toggles[t]
+	}
+	p.Toggles = all
+	return p
+}
+
+// Args turns the prefs into moonlight flags. Every option is passed, so what
+// duskshine shows is what you get, whatever Moonlight itself is set to.
+func (p StreamPrefs) Args() []string {
+	p = p.Filled()
+	a := []string{
+		// Moonlight sees a 127.x address and would pick LAN-sized packets, but the
+		// host is across the internet inside a 1280-MTU tunnel: keep each video
+		// packet in one tunnel packet, as Moonlight itself does for remote hosts.
+		"--packet-size", "1024",
+		"--resolution", p.Resolution, "--fps", strconv.Itoa(p.FPS), "--bitrate", strconv.Itoa(p.Bitrate),
+		"--display-mode", p.DisplayMode, "--video-codec", p.Codec, "--video-decoder", p.Decoder,
+		"--audio-config", p.Audio, "--capture-system-keys", p.SystemKeys,
+	}
+	for _, t := range StreamToggles {
+		if p.Toggles[t] {
+			a = append(a, "--"+t)
+		} else {
+			a = append(a, "--no-"+t)
 		}
 	}
 	return a
@@ -179,7 +238,7 @@ func (p StreamPrefs) Args() []string {
 func OpenMoonlight() error {
 	ml, err := moonlight()
 	if err != nil {
-		return fmt.Errorf("Moonlight not found: %w", err)
+		return err
 	}
 	cmd := exec.Command(ml)
 	if err := cmd.Start(); err != nil {

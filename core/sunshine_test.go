@@ -27,3 +27,22 @@ Info: Output Name       : \\.\DISPLAY2
 		}
 	}
 }
+
+func TestActive(t *testing.T) {
+	s := &Sunshine{dir: t.TempDir()}
+	log := `Info: [wlgrab] Monitor 0 is DP-1: Acer - DP-1
+Info: [wlgrab] Monitor 1 is HDMI-A-1: Sceptre - HDMI-A-1
+Info: [wlgrab] Selected monitor [Acer - DP-1] for streaming
+Info: Found H.264 encoder: h264_nvenc [nvenc]
+Info: Screencasting with Wayland's protocol
+Info: [wlgrab] Selected monitor [Sceptre - HDMI-A-1] for streaming
+`
+	os.WriteFile(filepath.Join(s.dir, "sunshine.log"), []byte(log), 0o600)
+	if got, want := s.Active(), (Active{"1", "nvenc", "Wayland"}); got != want {
+		t.Errorf("got %+v want %+v", got, want)
+	}
+	s.prefs.Display = "0" // set by hand
+	if got := s.Active().Display; got != "0" {
+		t.Errorf("display %q, want the configured one", got)
+	}
+}

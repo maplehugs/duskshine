@@ -26,6 +26,7 @@ const usage = `usage:
   duskshine connect <device> [app]     (app defaults to the host's first one)
   duskshine forward <device>           (just expose it on loopback, for any Moonlight)
   duskshine logout
+  duskshine version
 
 state lives in $DUSKSHINE_DIR (default: %s)
 `
@@ -45,6 +46,10 @@ func main() {
 		return
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	if cmd == "version" || cmd == "--version" {
+		fmt.Println("duskshine", core.Version)
+		return
+	}
 
 	if cmd == "login" {
 		fs := flag.NewFlagSet("login", flag.ExitOnError)
@@ -132,7 +137,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := n.Connect(ctx, peer, app, cfg.Stream); err != nil {
+		if err := n.Connect(ctx, peer, app, cfg.Stream, nil); err != nil && ctx.Err() == nil {
 			log.Fatal(err)
 		}
 	case "forward":
@@ -243,7 +248,7 @@ func interactive(ctx context.Context, dir string) error {
 			continue
 		}
 		fmt.Printf("connecting to %s...\n", peers[i-1].Name)
-		if err := n.Connect(ctx, peers[i-1], "", cfg.Stream); err != nil {
+		if err := n.Connect(ctx, peers[i-1], "", cfg.Stream, nil); err != nil {
 			fmt.Println("error:", err)
 		}
 	}

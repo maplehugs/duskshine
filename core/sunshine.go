@@ -23,7 +23,17 @@ import (
 	"time"
 )
 
-var ErrNoPendingPair = errors.New("no pairing request waiting yet")
+var (
+	ErrNoPendingPair = errors.New("no pairing request waiting yet")
+	ErrNoSunshine    = errors.New("Sunshine is not installed")
+)
+
+func sunshineBin() (string, error) {
+	return findBin("DUSKSHINE_SUNSHINE", "sunshine", `C:\Program Files\Sunshine\sunshine.exe`)
+}
+
+// HasSunshine reports whether this computer can host.
+func HasSunshine() bool { _, err := sunshineBin(); return err == nil }
 
 // Sunshine talks to a Sunshine's web API on 127.0.0.1:Port+1.
 type Sunshine struct {
@@ -80,14 +90,12 @@ func StartSunshine(ctx context.Context, dir, name string, prefs HostPrefs) (*Sun
 	if p, err := strconv.ParseUint(os.Getenv("DUSKSHINE_PORT"), 10, 16); err == nil && p > 1024 {
 		port = uint16(p) // a second host on one machine, mostly for testing
 	}
-	if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err != nil {
+	if !waitPort(port) {
 		return nil, fmt.Errorf("port %d is busy: is duskshine already hosting?", port)
-	} else {
-		ln.Close()
 	}
-	bin, err := findBin("DUSKSHINE_SUNSHINE", "sunshine", `C:\Program Files\Sunshine\sunshine.exe`)
+	bin, err := sunshineBin()
 	if err != nil {
-		return nil, fmt.Errorf("Sunshine not found: %w", err)
+		return nil, ErrNoSunshine
 	}
 	s := &Sunshine{User: "duskshine", Port: port, ctx: ctx, bin: bin, dir: filepath.Join(dir, "sunshine"), name: name, prefs: prefs}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
@@ -163,7 +171,7 @@ func (s *Sunshine) writeConf() error {
 
 // DesktopApp is the plain desktop session every duskshine host offers first,
 // so connecting never runs one of the user's apps (with its prep commands) by surprise.
-const DesktopApp = "Escritorio"
+const DesktopApp = "Desktop"
 
 // writeApps puts DesktopApp in front of the user's own Sunshine apps.
 func writeApps(path, userApps string) error {
@@ -176,7 +184,7 @@ func writeApps(path, userApps string) error {
 	}
 	apps := []map[string]any{{"name": DesktopApp, "image-path": "desktop.png"}}
 	for _, a := range doc.Apps {
-		if n, _ := a["name"].(string); !strings.EqualFold(n, DesktopApp) && !strings.EqualFold(n, "Desktop") {
+		if n, _ := a["name"].(string); !strings.EqualFold(n, DesktopApp) {
 			apps = append(apps, a)
 		}
 	}
@@ -192,6 +200,7 @@ func writeApps(path, userApps string) error {
 
 // start runs the process and waits for its web API; s.mu must be held.
 func (s *Sunshine) start() error {
+	waitPort(s.Port)
 	cmd := quiet(exec.CommandContext(s.ctx, s.bin, s.conf()))
 	cmd.Stderr = os.Stderr // crashes print here, not in sunshine.log
 	if err := cmd.Start(); err != nil {
@@ -201,7 +210,7 @@ func (s *Sunshine) start() error {
 	var waitErr error
 	go func() { waitErr = cmd.Wait(); close(done) }()
 	s.cmd, s.done = cmd, done
-	for i := 0; i < 60; i++ { // wait for the web API
+	for range 60 { // wait for the web API
 		select {
 		case <-done:
 			return fmt.Errorf("sunshine exited: %v (see %s)", waitErr, filepath.Join(s.dir, "sunshine.log"))
@@ -252,18 +261,10 @@ func (s *Sunshine) Restart(prefs HostPrefs) error {
 	if err := s.writeConf(); err != nil {
 		return err
 	}
-	old, done := s.cmd, s.done
-	s.cmd = nil // tells the old watcher not to restart it
-	old.Process.Kill()
-	<-done
-	// the ports take a moment to free up
-	for i := 0; i < 20; i++ {
-		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", s.Port))
-		if err == nil {
-			ln.Close()
-			break
-		}
-		time.Sleep(250 * time.Millisecond)
+	if old, done := s.cmd, s.done; old != nil { // nil if the last restart failed
+		s.cmd = nil // tells the old watcher not to restart it
+		old.Process.Kill()
+		<-done
 	}
 	return s.start()
 }
@@ -283,14 +284,6 @@ func (s *Sunshine) Apps() []string {
 
 // PanelURL is Sunshine's own web UI, for the settings duskshine doesn't show.
 func (s *Sunshine) PanelURL() string { return fmt.Sprintf("https://127.0.0.1:%d", s.Port+1) }
-
-// DisplaysOrNil is Displays that tolerates a nil Sunshine.
-func (s *Sunshine) DisplaysOrNil() []Display {
-	if s == nil {
-		return nil
-	}
-	return s.Displays()
-}
 
 func (s *Sunshine) Prefs() HostPrefs {
 	s.mu.Lock()
@@ -417,4 +410,55 @@ func findBin(envVar, name, winPath string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s not in PATH (set %s)", name, envVar)
+}
+
+// waitPort waits up to 5 s for a loopback port to be free: a Sunshine that was
+// just stopped takes a moment to let go of it.
+func waitPort(port uint16) bool {
+	for range 20 {
+		if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			ln.Close()
+			return true
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return false
+}
+
+// Active is what Sunshine is really using, which matters when a setting is on
+// automatic. Fields it hasn't reported are empty.
+type Active struct {
+	Display string `json:"display"` // a Display.ID
+	Encoder string `json:"encoder"`
+	Capture string `json:"capture"`
+}
+
+var (
+	usedMonitor = regexp.MustCompile(`Selected monitor \[(.+)\] for streaming`)
+	usedEncoder = regexp.MustCompile(`Found \S+ encoder: \S+ \[(\w+)\]`)
+	usedCapture = regexp.MustCompile(`Screencasting with (.+)`)
+)
+
+// Active reads the choices from Sunshine's log, like Displays.
+func (s *Sunshine) Active() Active {
+	if s.dir == "" {
+		return Active{}
+	}
+	b, _ := os.ReadFile(filepath.Join(s.dir, "sunshine.log"))
+	last := func(re *regexp.Regexp) string {
+		if m := re.FindAllStringSubmatch(string(b), -1); m != nil {
+			return strings.TrimSpace(m[len(m)-1][1])
+		}
+		return ""
+	}
+	a := Active{Display: s.Prefs().Display, Encoder: last(usedEncoder), Capture: strings.TrimSuffix(last(usedCapture), "'s protocol")}
+	if a.Display == "" {
+		mon, all := last(usedMonitor), s.Displays()
+		for _, d := range all {
+			if d.Name == mon || len(all) == 1 {
+				a.Display = d.ID
+			}
+		}
+	}
+	return a
 }

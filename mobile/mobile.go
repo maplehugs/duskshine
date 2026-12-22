@@ -27,6 +27,10 @@ var (
 	cancel    context.CancelFunc
 )
 
+// SetDevice tells the core what only Java can read: a stable id for this phone,
+// so signing in again replaces its old entry, and the language for messages.
+func SetDevice(id, lang string) { core.MachineID, core.Lang = id, lang }
+
 // LoggedIn reports whether dir holds a logged-in device.
 func LoggedIn(dir string) bool {
 	_, err := core.LoadConfig(dir)

@@ -94,8 +94,16 @@ func SaveConfig(dir string, c Config) error {
 		return err
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
-	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
+	// write and rename, so a crash can't leave a half-written config behind
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path+".tmp", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
+
+// Lang is the language to ask the server's messages in.
+var Lang = "en"
 
 // Enroll trades email/password for a one-shot mesh auth key.
 // Accounts are created on the server's web page.
@@ -107,7 +115,8 @@ func Enroll(ctx context.Context, server, email, password string) (string, error)
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	req.Header.Set("Accept-Language", Lang)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -129,8 +138,10 @@ func Enroll(ctx context.Context, server, email, password string) (string, error)
 }
 
 type Node struct {
-	ts *tsnet.Server
-	lc *local.Client
+	ts     *tsnet.Server
+	lc     *local.Client
+	dir    string
+	unlock func()
 
 	OnDisplay func(id string) // a peer switched the hosted display
 }
@@ -141,7 +152,7 @@ func NewNode(dir, server, hostname, authKey string) *Node {
 	if os.Getenv("DUSKSHINE_DEBUG") != "" {
 		logf = log.Printf
 	}
-	return &Node{ts: &tsnet.Server{
+	return &Node{dir: dir, ts: &tsnet.Server{
 		Dir:        filepath.Join(dir, "mesh"),
 		Hostname:   hostname,
 		ControlURL: server,
@@ -151,7 +162,13 @@ func NewNode(dir, server, hostname, authKey string) *Node {
 	}}
 }
 
+// Up joins the mesh. It returns ErrInUse if another process already runs from the same dir.
 func (n *Node) Up(ctx context.Context) error {
+	unlock, err := Lock(n.dir)
+	if err != nil {
+		return err
+	}
+	n.unlock = unlock
 	if _, err := n.ts.Up(ctx); err != nil {
 		return err
 	}
@@ -160,7 +177,15 @@ func (n *Node) Up(ctx context.Context) error {
 	return err
 }
 
-func (n *Node) Close() error { return n.ts.Close() }
+func (n *Node) Close() error {
+	if n.unlock == nil {
+		return nil // never got past the lock, so the mesh never started
+	}
+	err := n.ts.Close()
+	n.unlock()
+	n.unlock = nil
+	return err
+}
 
 // Logout removes this device from the account.
 func (n *Node) Logout(ctx context.Context) error { return n.lc.Logout(ctx) }
@@ -187,7 +212,12 @@ func (n *Node) Peers(ctx context.Context) ([]Peer, error) {
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name); a != b {
+			return a < b
+		}
+		return out[i].IP.Less(out[j].IP)
+	})
 	return out, nil
 }
 
@@ -224,17 +254,39 @@ func (n *Node) Self(ctx context.Context) (ip, relay string, err error) {
 	return ip, st.Self.Relay, nil
 }
 
+// FindPeer looks a device up by mesh IP or name.
 func (n *Node) FindPeer(ctx context.Context, name string) (Peer, error) {
 	peers, err := n.Peers(ctx)
 	if err != nil {
 		return Peer{}, err
 	}
+	return pickPeer(peers, name)
+}
+
+// pickPeer matches an IP exactly. Names aren't unique (two PCs can both be
+// "DESKTOP"), so it prefers the one that is on and refuses to guess between several.
+func pickPeer(peers []Peer, name string) (Peer, error) {
+	var named, online []Peer
 	for _, p := range peers {
-		if strings.EqualFold(p.Name, name) || p.IP.String() == name {
+		if p.IP.String() == name {
 			return p, nil
 		}
+		if strings.EqualFold(p.Name, name) {
+			named = append(named, p)
+			if p.Online {
+				online = append(online, p)
+			}
+		}
 	}
-	return Peer{}, fmt.Errorf("no device called %q on this account", name)
+	switch {
+	case len(named) == 0:
+		return Peer{}, fmt.Errorf("no device called %q on this account", name)
+	case len(online) == 1:
+		return online[0], nil
+	case len(named) == 1:
+		return named[0], nil
+	}
+	return Peer{}, fmt.Errorf("%d devices are called %q, use the IP address instead", len(named), name)
 }
 
 // --- host side ---
@@ -299,7 +351,10 @@ func (n *Node) Host(ctx context.Context, sun *Sunshine) (err error) {
 		return who.Node.ComputedName, true
 	}
 	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(HostInfo{Port: sun.Port, Displays: sun.Displays(), Display: sun.Prefs().Display, Apps: sun.Apps()})
+		if _, ok := mine(w, r); !ok {
+			return
+		}
+		json.NewEncoder(w).Encode(HostInfo{Port: sun.Port, Displays: sun.Displays(), Display: sun.Active().Display, Apps: sun.Apps()})
 	})
 	mux.HandleFunc("POST /display", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := mine(w, r); !ok {
@@ -348,7 +403,7 @@ func (n *Node) Host(ctx context.Context, sun *Sunshine) (err error) {
 			log.Printf("paired %s (%s)", req.Name, name)
 		}
 	})
-	go http.Serve(ln, mux)
+	go (&http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
 	return nil
 }
 
@@ -370,9 +425,14 @@ type HostInfo struct {
 	Apps     []string  `json:"apps,omitempty"`
 }
 
+// agent is an HTTP client for a peer's host agent, inside the mesh.
+func (n *Node) agent(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: n.ts.Dial, DisableKeepAlives: true}}
+}
+
 // Info asks a peer's host agent about its Sunshine. It fails if the peer isn't hosting.
 func (n *Node) Info(ctx context.Context, peer Peer) (HostInfo, error) {
-	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: n.ts.Dial}}
+	hc := n.agent(5 * time.Second)
 	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://%s:%d/info", peer.IP, pairPort), nil)
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -394,7 +454,7 @@ func (n *Node) HostPort(ctx context.Context, peer Peer) (uint16, error) {
 
 // SetDisplay asks a host to stream another monitor (it restarts its Sunshine).
 func (n *Node) SetDisplay(ctx context.Context, peer Peer, id string) error {
-	hc := &http.Client{Timeout: 40 * time.Second, Transport: &http.Transport{DialContext: n.ts.Dial}}
+	hc := n.agent(40 * time.Second)
 	b, _ := json.Marshal(map[string]string{"id": id})
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://%s:%d/display", peer.IP, pairPort), bytes.NewReader(b))
 	resp, err := hc.Do(req)
@@ -439,22 +499,18 @@ func (n *Node) Forward(ctx context.Context, peer Peer, base uint16) (string, err
 		dst := netip.AddrPortFrom(peer.IP, p).String()
 		go relayUDP(pc, func() (net.Conn, error) { return n.ts.Dial(ctx, "udp", dst) })
 	}
-	go func() {
-		<-ctx.Done()
+	context.AfterFunc(ctx, func() {
 		for _, c := range closers {
 			c.Close()
 		}
-	}()
+	})
 	return lo.String(), nil
 }
 
 // RequestPin asks the peer's host agent to enter pin into its Sunshine.
 // It returns ErrNoPendingPair until Moonlight's pair request has reached Sunshine.
 func (n *Node) RequestPin(ctx context.Context, peer Peer, pin, name string) error {
-	hc := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{DialContext: n.ts.Dial},
-	}
+	hc := n.agent(10 * time.Second)
 	b, _ := json.Marshal(map[string]string{"pin": pin, "name": name})
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://%s:%d/pair", peer.IP, pairPort), bytes.NewReader(b))
 	resp, err := hc.Do(req)
@@ -499,10 +555,20 @@ func relayTCP(ln net.Listener, dial func() (net.Conn, error)) {
 	}
 }
 
+// growBuffer makes room for a whole keyframe, which Sunshine sends as one
+// burst; the OS default (~200 KB) overflows and drops part of it. The OS may
+// cap it lower. Mesh-side sockets don't support it and are left alone.
+func growBuffer(c any) {
+	if b, ok := c.(interface{ SetReadBuffer(int) error }); ok {
+		b.SetReadBuffer(4 << 20)
+	}
+}
+
 // relayUDP gives every source address its own upstream socket, so replies
 // find their way back to the right sender.
 // ponytail: one goroutine + socket per flow and a 60s idle timeout; a stream has a handful of flows.
 func relayUDP(pc net.PacketConn, dial func() (net.Conn, error)) {
+	growBuffer(pc)
 	var mu sync.Mutex
 	flows := map[string]net.Conn{}
 	buf := make([]byte, 65535)
@@ -519,6 +585,7 @@ func relayUDP(pc net.PacketConn, dial func() (net.Conn, error)) {
 				mu.Unlock()
 				continue
 			}
+			growBuffer(up)
 			flows[key] = up
 			go func() {
 				b := make([]byte, 65535)
