@@ -2,16 +2,25 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+)
+
+// what headscale lists, and the ids it was asked to delete
+var (
+	testNodes = `{"nodes":[]}`
+	deleted   []string
 )
 
 // fakeHeadscale implements the few REST calls the server makes.
@@ -34,7 +43,12 @@ func fakeHeadscale(t *testing.T) *url.URL {
 			writeJSON(w, map[string]any{"user": map[string]string{"id": users[req.Name]}})
 		case r.URL.Path == "/api/v1/preauthkey":
 			writeJSON(w, map[string]any{"preAuthKey": map[string]string{"id": "7", "key": "k"}})
-		default: // no nodes; deletes succeed
+		case r.Method == "GET" && r.URL.Path == "/api/v1/node":
+			io.WriteString(w, testNodes)
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/v1/node/"):
+			deleted = append(deleted, path.Base(r.URL.Path))
+			writeJSON(w, map[string]any{})
+		default: // deletes succeed
 			writeJSON(w, map[string]any{})
 		}
 	}))
@@ -152,6 +166,24 @@ func TestAccountLifecycle(t *testing.T) {
 	}
 	if code, body, _ := do(t, "GET", srv.URL+"/admin", boss, "", nil); code != 200 || !strings.Contains(body, "boss@example.com") {
 		t.Errorf("admin page as admin: %d", code)
+	}
+}
+
+func TestSignedOutDevicesGoAway(t *testing.T) {
+	testNodes = `{"nodes":[
+		{"id":"1","givenName":"on","online":true,"user":{"id":"9"},"expiry":null},
+		{"id":"2","givenName":"off","user":{"id":"9"},"expiry":"0001-01-01T00:00:00Z"},
+		{"id":"3","givenName":"later","user":{"id":"9"},"expiry":"2999-01-01T00:00:00Z"},
+		{"id":"4","givenName":"gone","user":{"id":"9"},"expiry":"2026-01-01T00:00:00Z"}]}`
+	deleted = nil
+	defer func() { testNodes = `{"nodes":[]}` }()
+	s, _ := newTestServer(t)
+	devs, err := s.devices()
+	if err != nil || len(devs["9"]) != 3 {
+		t.Errorf("listed %v, %v; want the 3 that didn't sign out", devs, err)
+	}
+	if s.dropNodes("test", hsNode.signedOut); !slices.Equal(deleted, []string{"4"}) {
+		t.Errorf("deleted %v, want only 4", deleted)
 	}
 }
 

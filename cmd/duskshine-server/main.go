@@ -107,6 +107,11 @@ func main() {
 
 	addr := env("LISTEN", ":8000")
 	log.Printf("duskshine-server on %s, headscale at %s, %d accounts", addr, hs, len(s.users))
+	go func() { // headscale keeps devices that signed out in everyone's list; take them off
+		for ; ; time.Sleep(time.Minute) {
+			s.dropNodes("signed out", hsNode.signedOut)
+		}
+	}()
 	// no read/write timeouts: headscale and the relay keep connections open for hours
 	log.Fatal((&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
@@ -227,11 +232,13 @@ func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 			log.Printf("save: %v", err)
 		}
 		if old != "" {
-			s.dropNodes(u.HSID, func(keyID, _ string, _ bool) bool { return keyID == old })
+			s.dropNodes("same computer signed in again", func(n hsNode) bool { return n.User.ID == u.HSID && n.PreAuthKey.ID == old })
 		} else if h := req.Host; h != "" && !strings.EqualFold(h, "localhost") {
 			// first enroll since we track machines: its earlier copies are the
 			// offline nodes with the same hostname
-			s.dropNodes(u.HSID, func(_, host string, online bool) bool { return !online && strings.EqualFold(host, h) })
+			s.dropNodes("same computer signed in again", func(n hsNode) bool {
+				return n.User.ID == u.HSID && !n.Online && strings.EqualFold(n.Name, h)
+			})
 		}
 	}
 	writeJSON(w, map[string]string{"auth_key": key})
@@ -291,24 +298,34 @@ func (s *server) hsPreAuthKey(userID string) (key, id string, err error) {
 	return out.PreAuthKey.Key, out.PreAuthKey.ID, err
 }
 
-// dropNodes deletes the account's nodes that match: the old entries of a pc
-// that just enrolled again.
-func (s *server) dropNodes(userID string, match func(keyID, host string, online bool) bool) {
-	var out struct {
-		Nodes []struct {
-			ID, Name   string // Name is the hostname the device reported
-			Online     bool
-			User       struct{ ID string }
-			PreAuthKey struct{ ID string }
-		}
-	}
-	if err := s.hsCall("GET", "/api/v1/node", nil, &out); err != nil {
+type hsNode struct {
+	ID, Name, GivenName string // Name is the hostname the device reported
+	Online              bool
+	LastSeen            time.Time
+	Expiry              *time.Time // only set once the device signs out
+	User, PreAuthKey    struct{ ID string }
+}
+
+func (n hsNode) signedOut() bool {
+	return n.Expiry != nil && !n.Expiry.IsZero() && n.Expiry.Before(time.Now())
+}
+
+func (s *server) nodes() ([]hsNode, error) {
+	var out struct{ Nodes []hsNode }
+	err := s.hsCall("GET", "/api/v1/node", nil, &out)
+	return out.Nodes, err
+}
+
+// dropNodes deletes the nodes that match.
+func (s *server) dropNodes(why string, match func(hsNode) bool) {
+	nodes, err := s.nodes()
+	if err != nil {
 		log.Printf("list nodes: %v", err)
 		return
 	}
-	for _, n := range out.Nodes {
-		if n.User.ID == userID && match(n.PreAuthKey.ID, n.Name, n.Online) {
-			log.Printf("replacing old node %s (%s)", n.ID, n.Name)
+	for _, n := range nodes {
+		if match(n) {
+			log.Printf("removing node %s: %s", n.ID, why)
 			if err := s.hsCall("DELETE", "/api/v1/node/"+url.PathEscape(n.ID), nil, &struct{}{}); err != nil {
 				log.Printf("delete node %s: %v", n.ID, err)
 			}

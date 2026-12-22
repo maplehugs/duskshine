@@ -520,20 +520,15 @@ func (s *server) setPassword(email, password string) error {
 
 // devices lists every headscale node, grouped by headscale user id.
 func (s *server) devices() (map[string][]device, error) {
-	var out struct {
-		Nodes []struct {
-			ID, GivenName string
-			Online        bool
-			LastSeen      time.Time
-			User          struct{ ID string }
-		}
-	}
-	if err := s.hsCall("GET", "/api/v1/node", nil, &out); err != nil {
+	nodes, err := s.nodes()
+	if err != nil {
 		return map[string][]device{}, err
 	}
 	m := map[string][]device{}
-	for _, n := range out.Nodes {
-		m[n.User.ID] = append(m[n.User.ID], device{ID: n.ID, Name: n.GivenName, Online: n.Online, LastSeen: n.LastSeen})
+	for _, n := range nodes {
+		if !n.signedOut() {
+			m[n.User.ID] = append(m[n.User.ID], device{ID: n.ID, Name: n.GivenName, Online: n.Online, LastSeen: n.LastSeen})
+		}
 	}
 	for _, d := range m {
 		sort.Slice(d, func(i, j int) bool { return d[i].Name < d[j].Name })
