@@ -59,13 +59,13 @@ async function load() {
   $("s-version").textContent = state.version;
   $("tp-name").textContent = state.name + " " + t("(this computer)");
   $("host-toggle").checked = $("s-host").checked = state.hosting || state.hostBusy;
-  $("host-toggle").disabled = $("s-host").disabled = !state.ready || state.hostBusy || !(state.hasSunshine || state.hosting);
-  $("get-sunshine").hidden = state.hasSunshine || state.hosting;
+  $("host-toggle").disabled = $("s-host").disabled = !state.ready || state.hostBusy;
+  $("allow-control").hidden = !state.hosting || state.canControl;
   const sub = $("tp-sub");
   const [txt, cls] = state.hostError ? [errText(state.hostError), " bad"]
-    : state.hostBusy ? [t("Starting…"), ""]
+    : state.hostBusy ? [t(state.os === "linux" ? "Starting… If your desktop asks to share the screen, allow it." : "Starting…"), ""]
+    : state.hosting && !state.canControl ? [t("Your other computers can see this one, but not control it yet"), ""]
     : state.hosting ? [t("Hosting is on: your other computers can connect here"), " on"]
-    : !state.hasSunshine ? [t("Install Sunshine to connect to this computer from others"), ""]
     : [t("Hosting is off"), ""];
   sub.textContent = txt; sub.className = "tp-sub" + cls;
   $("s-hosterr").hidden = !state.hostError;
@@ -73,8 +73,6 @@ async function load() {
 
   if (state.error) banner(t("Couldn't connect: ") + errText(state.error), t("Try again"), () => go().Retry().catch(() => {}), true);
   else if (!state.ready) banner(t("Connecting…"));
-  else if (!state.hasMoonlight) banner(t("Install Moonlight to connect to your computers from here."), t("Get Moonlight"),
-    () => window.runtime.BrowserOpenURL("https://github.com/moonlight-stream/moonlight-qt/releases/latest"));
   else banner("");
 
   renderSettings();
@@ -141,7 +139,7 @@ const clientGroups = [
 const thisOS = /win/i.test(navigator.platform) ? "windows" : "linux";
 const hostSelects = [
   ["encoder", "Encoder", "What compresses the video. Automatic picks your graphics card.", [["nvenc", "NVIDIA NVENC"], ["vaapi", "VA-API (AMD/Intel)", "linux"], ["amdvce", "AMD AMF", "windows"], ["quicksync", "Intel QuickSync", "windows"], ["software", "Software (CPU)"]]],
-  ["capture", "Capture", "How the screen is read. Automatic is almost always right.", [["kms", "KMS", "linux"], ["wlr", "wlroots", "linux"], ["portal", "XDG portal", "linux"], ["x11", "X11", "linux"], ["nvfbc", "NvFBC", "linux"], ["ddx", "Desktop Duplication", "windows"], ["wgc", "Windows Graphics Capture", "windows"]]],
+  ["capture", "Capture", "How the screen is read. Automatic is almost always right.", [["kms", "KMS", "linux"], ["wlr", "wlroots", "linux"], ["kwin", "KWin", "linux"], ["portal", "XDG portal", "linux"], ["x11", "X11", "linux"], ["nvfbc", "NvFBC", "linux"], ["ddx", "Desktop Duplication", "windows"], ["wgc", "Windows Graphics Capture", "windows"]]],
 ];
 
 function row(label, hint, control) {
@@ -301,7 +299,7 @@ function render() {
   $("nomatch").hidden = !devices.length || list.length > 0;
   renderNet();
   // redrawing drops hover and focus, so only do it when something changed
-  const now = JSON.stringify([list, picked, connecting, stage, state.hasMoonlight]);
+  const now = JSON.stringify([list, picked, connecting, stage]);
   if (now === drawn) return;
   drawn = now;
   const f = document.activeElement, card0 = f && f.closest(".pc");
@@ -310,7 +308,7 @@ function render() {
   grid.innerHTML = "";
   for (const d of list) {
     const busy = connecting === d.ip;
-    const can = d.hosting && connecting === null && state.hasMoonlight;
+    const can = d.hosting && connecting === null;
     const cls = d.hosting ? "ready" : d.online ? "idle" : "off";
     const status = busy ? stageText[stage] : d.hosting ? "Ready to connect" : d.online ? "On, not hosting" : "Offline";
     const card = document.createElement("div");
@@ -357,7 +355,7 @@ function render() {
 function cardMenu(d) {
   const items = [connecting === d.ip
     ? { label: t(stage === "streaming" ? "Disconnect" : "Cancel"), onclick: () => go().HangUp() }
-    : { label: t("Connect"), disabled: !d.hosting || connecting !== null || !state.hasMoonlight, onclick: () => connect(d) }];
+    : { label: t("Connect"), disabled: !d.hosting || connecting !== null, onclick: () => connect(d) }];
   if (d.hosting && d.displays && d.displays.length > 1) {
     const cur = displayOf(d);
     const pick = (id) => () => { picked[d.ip] = id; render(); };
@@ -455,7 +453,7 @@ document.querySelectorAll(".nav").forEach((n) => (n.onclick = () => {
   renderNet();
 }));
 
-$("get-sunshine").onclick = () => window.runtime.BrowserOpenURL("https://github.com/LizardByte/Sunshine/releases/latest");
+$("allow-control").onclick = () => go().AllowControl().then(load, (e) => toast(errText(e), true));
 for (const [v, label] of [["", t("Automatic")], ["en", "English"], ["es", "Español"]]) $("s-lang").append(new Option(label, v));
 $("s-lang").value = localStorage.lang || "";
 $("s-lang").onchange = (e) => { localStorage.lang = e.target.value; location.reload(); };
@@ -464,5 +462,4 @@ translatePage();
 go().SetLang(langs[lang] ? lang : "en");
 window.runtime.EventsOn("changed", load);
 window.runtime.EventsOn("stage", (s) => { stage = s; render(); });
-window.addEventListener("focus", load); // notices a Sunshine or Moonlight installed meanwhile
 load();

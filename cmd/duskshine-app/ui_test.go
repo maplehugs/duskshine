@@ -43,7 +43,9 @@ func TestSpanish(t *testing.T) {
 	}
 	goErrors := map[string]bool{"duskshine is already running on this computer": true, "the server didn't answer": true,
 		"still connecting to the network": true, "already connected to a computer": true,
-		"Sunshine is not installed": true, "Moonlight is not installed": true}
+		"Permission wasn't granted": true,
+		"Sunshine is missing from the duskshine folder. Extract the download again; an antivirus may have removed it.":  true,
+		"Moonlight is missing from the duskshine folder. Extract the download again; an antivirus may have removed it.": true}
 	for s := range es {
 		if !strings.Contains(used, s) && !goErrors[s] {
 			t.Errorf("unused translation %q", s)

@@ -25,15 +25,12 @@ import (
 
 var (
 	ErrNoPendingPair = errors.New("no pairing request waiting yet")
-	ErrNoSunshine    = errors.New("Sunshine is not installed")
+	ErrNoSunshine    = errors.New("Sunshine is missing from the duskshine folder. Extract the download again; an antivirus may have removed it.")
 )
 
 func sunshineBin() (string, error) {
 	return findBin("DUSKSHINE_SUNSHINE", "sunshine", `C:\Program Files\Sunshine\sunshine.exe`)
 }
-
-// HasSunshine reports whether this computer can host.
-func HasSunshine() bool { _, err := sunshineBin(); return err == nil }
 
 // Sunshine talks to a Sunshine's web API on 127.0.0.1:Port+1.
 type Sunshine struct {
@@ -56,7 +53,7 @@ type Sunshine struct {
 type HostPrefs struct {
 	Display string `json:"display,omitempty"` // output_name
 	Encoder string `json:"encoder,omitempty"` // nvenc, vaapi, quicksync, amdvce, software
-	Capture string `json:"capture,omitempty"` // kms, wlr, x11, nvfbc, portal / ddx, wgc
+	Capture string `json:"capture,omitempty"` // kms, wlr, kwin, x11, nvfbc, portal / ddx, wgc
 }
 
 // Display is a monitor the host can stream.
@@ -97,6 +94,9 @@ func StartSunshine(ctx context.Context, dir, name string, prefs HostPrefs) (*Sun
 	if err != nil {
 		return nil, ErrNoSunshine
 	}
+	if dir, err = filepath.Abs(dir); err != nil { // Sunshine may run from another folder
+		return nil, err
+	}
 	s := &Sunshine{User: "duskshine", Port: port, ctx: ctx, bin: bin, dir: filepath.Join(dir, "sunshine"), name: name, prefs: prefs}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, err
@@ -111,7 +111,7 @@ func StartSunshine(ctx context.Context, dir, name string, prefs HostPrefs) (*Sun
 		r := make([]byte, 16)
 		rand.Read(r)
 		s.Pass = hex.EncodeToString(r)
-		if out, err := quiet(exec.Command(bin, s.conf(), "--creds", s.User, s.Pass)).CombinedOutput(); err != nil {
+		if out, err := s.command(s.conf(), "--creds", s.User, s.Pass).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("sunshine --creds: %v\n%s", err, out)
 		}
 		if err := os.WriteFile(passFile, []byte(s.Pass), 0o600); err != nil {
@@ -161,7 +161,11 @@ func (s *Sunshine) writeConf() error {
 		"log_path = "+filepath.Join(sd, "sunshine.log"),
 		"file_apps = "+filepath.Join(sd, "apps.json"),
 	)
-	for k, v := range map[string]string{"output_name": s.prefs.Display, "encoder": s.prefs.Encoder, "capture": s.prefs.Capture} {
+	capture := s.prefs.Capture
+	if capture == "" && appDir(s.bin) != "" {
+		capture = autoCapture(os.Getenv("XDG_CURRENT_DESKTOP"), os.Getenv("WAYLAND_DISPLAY"))
+	}
+	for k, v := range map[string]string{"output_name": s.prefs.Display, "encoder": s.prefs.Encoder, "capture": capture} {
 		if v = strings.TrimSpace(v); v != "" && !strings.ContainsAny(v, "\r\n") {
 			lines = append(lines, k+" = "+v)
 		}
@@ -199,9 +203,57 @@ func writeApps(path, userApps string) error {
 }
 
 // start runs the process and waits for its web API; s.mu must be held.
+// command runs Sunshine itself, not the AppImage's AppRun: that one is a shell
+// script, and killing it would leave Sunshine running. An unpacked AppImage
+// looks for its assets in the current directory.
+func (s *Sunshine) command(args ...string) *exec.Cmd {
+	cmd := quiet(exec.CommandContext(s.ctx, s.bin, args...))
+	cmd.Dir = appDir(s.bin)
+	cmd.Cancel = func() error { return quit(cmd.Process) }
+	cmd.WaitDelay = 5 * time.Second
+	return cmd
+}
+
+// quit asks Sunshine to end. Killed during a stream, it would leave the
+// computer's sound going to its virtual output.
+// ponytail: Windows has no such signal for a process without a console window.
+func quit(p *os.Process) error {
+	if runtime.GOOS == "windows" {
+		return p.Kill()
+	}
+	return p.Signal(os.Interrupt)
+}
+
+// appDir is the unpacked AppImage that bin belongs to, or "".
+func appDir(bin string) string {
+	if root, ok := strings.CutSuffix(bin, "/usr/bin/sunshine"); ok {
+		if _, err := os.Stat(filepath.Join(root, "AppRun")); err == nil {
+			return root
+		}
+	}
+	return ""
+}
+
+// autoCapture picks how the bundled Linux Sunshine reads the screen. Left alone
+// it asks the desktop portal first, which waits for a click on a dialog, or
+// forever where there is none. "" leaves it to Sunshine: KDE and GNOME need it.
+// ponytail: X11 always gets x11; NVIDIA users can pick the faster NvFBC in Settings.
+func autoCapture(desktop, waylandDisplay string) string {
+	if waylandDisplay == "" {
+		return "x11"
+	}
+	for d := range strings.SplitSeq(strings.ToLower(desktop), ":") {
+		switch d {
+		case "niri", "sway", "hyprland", "river", "labwc", "wayfire", "wlroots":
+			return "wlr"
+		}
+	}
+	return ""
+}
+
 func (s *Sunshine) start() error {
 	waitPort(s.Port)
-	cmd := quiet(exec.CommandContext(s.ctx, s.bin, s.conf()))
+	cmd := s.command(s.conf())
 	cmd.Stderr = os.Stderr // crashes print here, not in sunshine.log
 	if err := cmd.Start(); err != nil {
 		return err
@@ -210,7 +262,7 @@ func (s *Sunshine) start() error {
 	var waitErr error
 	go func() { waitErr = cmd.Wait(); close(done) }()
 	s.cmd, s.done = cmd, done
-	for range 60 { // wait for the web API
+	for range 240 { // wait for the web API; the desktop may be asking the user to share the screen
 		select {
 		case <-done:
 			return fmt.Errorf("sunshine exited: %v (see %s)", waitErr, filepath.Join(s.dir, "sunshine.log"))
@@ -224,6 +276,16 @@ func (s *Sunshine) start() error {
 	cmd.Process.Kill()
 	<-done
 	return errors.New("sunshine did not come up")
+}
+
+// Wait returns once Sunshine has ended. Cancel its context first.
+func (s *Sunshine) Wait() {
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+	if done != nil { // nil when duskshine doesn't manage it
+		<-done
+	}
 }
 
 // watch brings Sunshine back if it dies on its own (not via Restart or ctx).
@@ -263,8 +325,13 @@ func (s *Sunshine) Restart(prefs HostPrefs) error {
 	}
 	if old, done := s.cmd, s.done; old != nil { // nil if the last restart failed
 		s.cmd = nil // tells the old watcher not to restart it
-		old.Process.Kill()
-		<-done
+		quit(old.Process)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			old.Process.Kill()
+			<-done
+		}
 	}
 	return s.start()
 }
@@ -396,9 +463,11 @@ func findBin(envVar, name, winPath string) (string, error) {
 		if runtime.GOOS == "windows" {
 			bin = filepath.Base(winPath)
 		}
-		p := filepath.Join(filepath.Dir(exe), name, bin)
-		if _, err := os.Stat(p); err == nil {
-			return p, nil
+		for _, f := range []string{bin, "usr/bin/sunshine", "AppRun"} { // the last two: unpacked AppImages, on Linux
+			p := filepath.Join(filepath.Dir(exe), name, f)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p, nil
+			}
 		}
 	}
 	if p, err := exec.LookPath(name); err == nil {

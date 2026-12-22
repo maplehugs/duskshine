@@ -125,6 +125,7 @@ func main() {
 		}
 		fmt.Printf("hosting as %q, ctrl+c to stop\n", cfg.Name)
 		<-ctx.Done()
+		sun.Wait()
 	case "connect":
 		if len(args) < 1 {
 			log.Fatalf(usage, dir)

@@ -35,8 +35,8 @@ type App struct {
 	cfg      core.Config
 	node     *core.Node
 	upErr    string             // last error bringing the node up
-	stop     context.CancelFunc // stops hosting
-	hostBusy bool               // hosting is starting
+	stop     func()             // stops hosting and waits until Sunshine is gone
+	starting context.CancelFunc // set while hosting is starting
 	sun      *core.Sunshine
 	hostErr  string
 	hangUp   context.CancelFunc // ends the current connection
@@ -102,11 +102,19 @@ func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 
 func (a *App) shutdown() {
 	a.mu.Lock()
-	hangUp, stop, n := a.hangUp, a.stop, a.node
+	hangUp, starting := a.hangUp, a.starting
 	a.mu.Unlock()
 	if hangUp != nil {
 		hangUp()
 	}
+	if starting != nil {
+		starting()
+		a.hostMu.Lock() // free once that Sunshine has ended
+		defer a.hostMu.Unlock()
+	}
+	a.mu.Lock()
+	stop, n := a.stop, a.node
+	a.mu.Unlock()
 	if stop != nil {
 		stop()
 	}
@@ -170,9 +178,8 @@ type State struct {
 	Server        string `json:"server"`
 	Name          string `json:"name"`
 	Hosting       bool   `json:"hosting"`
-	HostBusy      bool   `json:"hostBusy"` // hosting is starting
-	HasSunshine   bool   `json:"hasSunshine"`
-	HasMoonlight  bool   `json:"hasMoonlight"`
+	HostBusy      bool   `json:"hostBusy"`   // hosting is starting
+	CanControl    bool   `json:"canControl"` // clients can use this computer's mouse and keyboard
 	Version       string `json:"version"`
 	HostError     string `json:"hostError"`
 	DefaultServer string `json:"defaultServer"`
@@ -193,12 +200,12 @@ func (a *App) State() State {
 	st := State{
 		LoggedIn: a.cfg.Email != "", Ready: a.node != nil, Error: a.upErr,
 		Email: a.cfg.Email, Server: a.cfg.Server, Name: a.cfg.Name,
-		Hosting: a.stop != nil, HostBusy: a.hostBusy, HostError: a.hostErr,
+		Hosting: a.stop != nil, HostBusy: a.starting != nil, HostError: a.hostErr,
 		DefaultServer: core.DefaultServer, LogPath: a.logPath(), Version: core.Version,
 		Stream: a.cfg.Stream.Filled(), HostPrefs: a.cfg.HostPrefs,
 	}
 	a.mu.Unlock()
-	st.HasSunshine, st.HasMoonlight = core.HasSunshine(), core.HasMoonlight()
+	st.CanControl = core.CanControl()
 	if sun != nil {
 		st.Displays, st.Active = sun.Displays(), sun.Active()
 		st.Panel = &Panel{URL: sun.PanelURL(), User: sun.User, Pass: sun.Pass}
@@ -227,6 +234,18 @@ func (a *App) SaveHostPrefs(p core.HostPrefs) error {
 		err = sun.Restart(p)
 	}
 	return err
+}
+
+// AllowControl asks for the admin password once, then restarts Sunshine so it notices.
+func (a *App) AllowControl() error {
+	if err := core.AllowControl(); err != nil {
+		log.Print(err)
+		return errors.New("Permission wasn't granted")
+	}
+	a.mu.Lock()
+	p := a.cfg.HostPrefs
+	a.mu.Unlock()
+	return a.SaveHostPrefs(p)
 }
 
 func (a *App) OpenMoonlight() error { return core.OpenMoonlight() }
@@ -428,7 +447,6 @@ func (a *App) SetHosting(on bool) error {
 		a.mu.Unlock()
 		return errNotUp
 	}
-	a.hostBusy = on
 	a.cfg.Host = on
 	cfg := a.cfg
 	err := core.SaveConfig(a.dir, cfg)
@@ -439,22 +457,25 @@ func (a *App) SetHosting(on bool) error {
 	if err != nil || !on {
 		return err
 	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.mu.Lock()
+	a.starting = cancel
+	a.mu.Unlock()
 	a.changed()
 
-	ctx, cancel := context.WithCancel(a.ctx)
 	sun, err := core.StartSunshine(ctx, a.dir, cfg.Name, cfg.HostPrefs)
 	if err == nil {
 		err = n.Host(ctx, sun)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.hostBusy = false
+	a.starting = nil
 	if err != nil {
 		cancel()
 		log.Printf("hosting: %v", err)
 		a.hostErr = err.Error()
 		return err
 	}
-	a.stop, a.sun = cancel, sun
+	a.stop, a.sun = func() { cancel(); sun.Wait() }, sun
 	return nil
 }

@@ -11,9 +11,9 @@ permissions:
   contents: write
 
 env:
-  # the Moonlight bundled with the Windows package
-  MOONLIGHT_VERSION: 6.2.0
-  MOONLIGHT_SHA256: 6f91d268b41ed5ca8066d9d7578dc403b8db190991ff48f00b1700465f8f7ebf
+  # the official builds that go inside the packages
+  MOONLIGHT: https://github.com/moonlight-stream/moonlight-qt/releases/download/v6.2.0
+  SUNSHINE: https://github.com/LizardByte/Sunshine/releases/download/v2026.914.233613
 
 jobs:
   build:
@@ -26,6 +26,21 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - run: go test -tags desktop,production,webkit2_41 ./...
 
+      - name: Sunshine and Moonlight
+        run: |
+          mkdir -p third-party && cd third-party
+          curl -fsSL -o moonlight.zip "$MOONLIGHT/MoonlightPortable-x64-6.2.0.zip"
+          curl -fsSL -o moonlight.AppImage "$MOONLIGHT/Moonlight-6.2.0-x86_64.AppImage"
+          curl -fsSL -o sunshine.zip "$SUNSHINE/Sunshine-Windows-AMD64-lite.zip"
+          curl -fsSL -o sunshine.AppImage "$SUNSHINE/Sunshine_2026.914.233613_x86_64.AppImage"
+          sha256sum -c <<'END'
+          6f91d268b41ed5ca8066d9d7578dc403b8db190991ff48f00b1700465f8f7ebf  moonlight.zip
+          787b0dcbd42ae90620e76fb8d77d7c441ba6473a91c2d7fc3a0fc2466f992437  moonlight.AppImage
+          233008e46f4c0e501a586cbfd6c4fd4a4c0d414a0b5fc7f13c070eb92ec3824b  sunshine.zip
+          6f80297a853bcf8cda114ff131b5c0a8c9a4d96a2a9c3dee1f04c39c54206846  sunshine.AppImage
+          END
+          chmod +x ./*.AppImage
+
       - name: Windows package
         env:
           GOOS: windows
@@ -37,10 +52,9 @@ jobs:
           ld="-s -w -X github.com/maplehugs/duskshine/core.Version=$GITHUB_REF_NAME"
           go build -trimpath -tags desktop,production -ldflags "$ld -H windowsgui" -o $d/duskshine.exe ./cmd/duskshine-app
           go build -trimpath -ldflags "$ld" -o $d/duskshine-cli.exe ./cmd/duskshine
-          curl -fsSLo moonlight.zip https://github.com/moonlight-stream/moonlight-qt/releases/download/v$MOONLIGHT_VERSION/MoonlightPortable-x64-$MOONLIGHT_VERSION.zip
-          echo "$MOONLIGHT_SHA256  moonlight.zip" | sha256sum -c
-          unzip -q moonlight.zip -d $d/moonlight
-          test -f $d/moonlight/Moonlight.exe
+          unzip -q third-party/moonlight.zip -d $d/moonlight
+          unzip -q third-party/sunshine.zip -d third-party/win && mv third-party/win/Sunshine $d/sunshine
+          test -f $d/moonlight/Moonlight.exe -a -f $d/sunshine/sunshine.exe
           touch $d/portable   # keeps settings in ./data next to the exe
           cp packaging/README-windows.txt $d/README.txt
           cp LICENSE $d/LICENSE.txt
@@ -53,6 +67,11 @@ jobs:
           ld="-s -w -X github.com/maplehugs/duskshine/core.Version=$GITHUB_REF_NAME"
           go build -trimpath -tags desktop,production,webkit2_41 -ldflags "$ld" -o $d/duskshine ./cmd/duskshine-app
           CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o $d/duskshine-cli ./cmd/duskshine
+          for app in sunshine moonlight; do   # unpacked, so FUSE isn't needed
+            (cd third-party && ./$app.AppImage --appimage-extract >/dev/null)
+            mv third-party/squashfs-root $d/$app
+            test -x $d/$app/AppRun
+          done
           cp LICENSE README.md $d/
           tar czf dist/$d.tar.gz $d
 

@@ -15,7 +15,7 @@ import (
 )
 
 // ErrNoMoonlight means there is nothing here to connect with.
-var ErrNoMoonlight = errors.New("Moonlight is not installed")
+var ErrNoMoonlight = errors.New("Moonlight is missing from the duskshine folder. Extract the download again; an antivirus may have removed it.")
 
 func moonlight() (string, error) {
 	p, err := findBin("DUSKSHINE_MOONLIGHT", "moonlight", `C:\Program Files\Moonlight Game Streaming\Moonlight.exe`)
@@ -24,9 +24,6 @@ func moonlight() (string, error) {
 	}
 	return p, nil
 }
-
-// HasMoonlight reports whether this computer can connect to others.
-func HasMoonlight() bool { _, err := moonlight(); return err == nil }
 
 // Stage is how far a connection has got.
 type Stage string

@@ -213,7 +213,7 @@
     <p class="sub">{{t "The first time you connect to a PC it pairs by itself, with no PIN."}}</p>
     <div class="steps">
       <div class="step"><h3>{{t "Create your account"}}</h3><p>{{t "An email and a password. That is all you will type."}}</p></div>
-      <div class="step"><h3>{{t "Turn on Hosting on your PC"}}</h3><p>{{t "Install Sunshine and open duskshine on the computer you want to reach, then sign in."}}</p></div>
+      <div class="step"><h3>{{t "Turn on Hosting on your PC"}}</h3><p>{{t "Open duskshine on the computer you want to reach and sign in."}}</p></div>
       <div class="step"><h3>{{t "Connect from anywhere"}}</h3><p>{{t "On the other PC or your phone, pick your computer and press Connect."}}</p></div>
     </div>
   </div>
@@ -225,8 +225,8 @@
     <h2>{{t "For your devices."}}</h2>
     <p class="sub">{{t "When you open the app, use this server:"}} <b>{{.Server}}</b></p>
     <div class="dls">
-      <div class="dl"><h3>Windows</h3><p>{{t "Portable, nothing to install. Moonlight is included."}}</p><a class="btn primary" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-portable-win64.zip">{{t "Download .zip"}}</a></div>
-      <div class="dl"><h3>Linux</h3><p>{{t "Uses your distro’s Sunshine to host and Moonlight to connect."}}</p><a class="btn" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-linux-x64.tar.gz">{{t "Download .tar.gz"}}</a></div>
+      <div class="dl"><h3>Windows</h3><p>{{t "Extract it and open duskshine. Everything is included."}}</p><a class="btn primary" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-portable-win64.zip">{{t "Download .zip"}}</a></div>
+      <div class="dl"><h3>Linux</h3><p>{{t "Extract it and open duskshine. Everything is included."}}</p><a class="btn" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-linux-x64.tar.gz">{{t "Download .tar.gz"}}</a></div>
       <div class="dl"><h3>Android</h3><p>{{t "To connect from a phone or tablet."}}</p><a class="btn" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-android.apk">{{t "Download .apk"}}</a></div>
     </div>
   </div>
@@ -241,7 +241,7 @@
   </div>
 </section>
 {{end}}
-<footer class="ft"><div class="wrap"><span>duskshine · {{t "built with Sunshine and Moonlight"}}</span><a href="?lang={{.OtherLang}}">{{.OtherLangName}}</a><a href="https://github.com/maplehugs/duskshine">{{t "Source"}}</a><a href="https://github.com/maplehugs/duskshine#privacy-policy">{{t "Privacy"}}</a><a href="https://github.com/maplehugs/duskshine#self-host-the-server">{{t "Host your own server"}}</a></div></footer>
+<footer class="ft"><div class="wrap"><span>duskshine · {{t "built with Sunshine and Moonlight"}}</span><a href="?lang={{.OtherLang}}">{{.OtherLangName}}</a><a href="https://github.com/maplehugs/duskshine">{{t "Source"}}</a><a href="https://github.com/maplehugs/duskshine#privacy-policy">{{t "Privacy"}}</a><a href="https://github.com/maplehugs/duskshine/blob/main/docs/self-hosting.md">{{t "Host your own server"}}</a></div></footer>
 {{else if or (eq .Page "signup") (eq .Page "login")}}
 <div class="split">
   <aside class="side">
