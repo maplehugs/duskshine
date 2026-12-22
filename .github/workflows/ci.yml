@@ -1,0 +1,31 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet -tags desktop,production,webkit2_41 ./...
+      - run: go test -race -tags desktop,production,webkit2_41 ./...
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet -tags desktop,production ./core ./cmd/duskshine ./cmd/duskshine-app
+      - run: go test -tags desktop,production ./core ./cmd/duskshine-app

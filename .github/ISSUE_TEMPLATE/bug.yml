@@ -1,0 +1,31 @@
+name: Bug report
+description: Something doesn't connect, looks wrong or crashes
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you got.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version
+      description: In Settings > About, or `duskshine-cli version`.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Systems
+      placeholder: Windows 11 connecting to Arch Linux (KDE Wayland, NVIDIA)
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Connection
+      description: What Settings > Network says for that computer, such as "14 ms, Direct" or "Via relay".
+  - type: textarea
+    attributes:
+      label: Log
+      description: Settings > About > Log. If the app was restarted since, use duskshine.old.log in the same folder. Remove anything private.
+      render: text

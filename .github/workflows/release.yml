@@ -1,5 +1,6 @@
-# Builds every release from source on GitHub's runners, so each published
-# binary can be traced back to a commit in this repository.
+# Builds the Windows and Linux packages from source on GitHub's runners, so each
+# published binary can be traced back to a commit in this repository. A v* tag
+# leaves them in a draft release for the approver to publish.
 name: release
 on:
   push:
@@ -9,29 +10,13 @@ on:
 permissions:
   contents: write
 
-jobs:
-  windows:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build Windows app and CLI
-        env:
-          GOOS: windows
-          GOARCH: amd64
-          CGO_ENABLED: "0"
-        run: |
-          mkdir -p dist
-          go build -trimpath -tags desktop,production -ldflags "-H windowsgui" -o dist/duskshine.exe ./cmd/duskshine-app
-          go build -trimpath -o dist/duskshine-cli.exe ./cmd/duskshine
-      - uses: actions/upload-artifact@v4
-        with:
-          name: duskshine-windows-unsigned
-          path: dist/
+env:
+  # the Moonlight bundled with the Windows package
+  MOONLIGHT_VERSION: 6.2.0
+  MOONLIGHT_SHA256: 6f91d268b41ed5ca8066d9d7578dc403b8db190991ff48f00b1700465f8f7ebf
 
-  linux:
+jobs:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,14 +24,46 @@ jobs:
         with:
           go-version-file: go.mod
       - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
-      - name: Build Linux app, CLI and server
+      - run: go test -tags desktop,production,webkit2_41 ./...
+
+      - name: Windows package
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
         run: |
-          mkdir -p dist
-          go build -trimpath -tags desktop,production,webkit2_41 -o dist/duskshine ./cmd/duskshine-app
-          go build -trimpath -o dist/duskshine-cli ./cmd/duskshine
-          go build -trimpath -o dist/duskshine-server ./cmd/duskshine-server
-      - run: go test ./...
+          d=duskshine-portable-win64
+          mkdir -p $d dist
+          ld="-s -w -X github.com/maplehugs/duskshine/core.Version=$GITHUB_REF_NAME"
+          go build -trimpath -tags desktop,production -ldflags "$ld -H windowsgui" -o $d/duskshine.exe ./cmd/duskshine-app
+          go build -trimpath -ldflags "$ld" -o $d/duskshine-cli.exe ./cmd/duskshine
+          curl -fsSLo moonlight.zip https://github.com/moonlight-stream/moonlight-qt/releases/download/v$MOONLIGHT_VERSION/MoonlightPortable-x64-$MOONLIGHT_VERSION.zip
+          echo "$MOONLIGHT_SHA256  moonlight.zip" | sha256sum -c
+          unzip -q moonlight.zip -d $d/moonlight
+          test -f $d/moonlight/Moonlight.exe
+          touch $d/portable   # keeps settings in ./data next to the exe
+          cp packaging/README-windows.txt $d/README.txt
+          cp LICENSE $d/LICENSE.txt
+          zip -qr dist/$d.zip $d
+
+      - name: Linux package
+        run: |
+          d=duskshine-linux-x64
+          mkdir -p $d dist
+          ld="-s -w -X github.com/maplehugs/duskshine/core.Version=$GITHUB_REF_NAME"
+          go build -trimpath -tags desktop,production,webkit2_41 -ldflags "$ld" -o $d/duskshine ./cmd/duskshine-app
+          CGO_ENABLED=0 go build -trimpath -ldflags "$ld" -o $d/duskshine-cli ./cmd/duskshine
+          cp LICENSE README.md $d/
+          tar czf dist/$d.tar.gz $d
+
+      - run: cd dist && sha256sum * | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: duskshine-linux
+          name: duskshine-unsigned
           path: dist/
+
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
