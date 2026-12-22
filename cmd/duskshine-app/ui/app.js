@@ -30,6 +30,7 @@ async function load() {
   $("s-email").textContent = state.email;
   $("s-server").textContent = state.server;
   $("s-name").textContent = state.name;
+  $("s-log").textContent = state.logPath || "";
   $("tp-name").textContent = state.name + " (esta computadora)";
   $("host-toggle").checked = $("s-host").checked = state.hosting;
   $("host-toggle").disabled = $("s-host").disabled = !state.ready;
@@ -248,6 +249,7 @@ document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
   document.querySelectorAll(".tab").forEach((u) => u.classList.toggle("active", u === t));
   document.querySelectorAll(".tabpane").forEach((p) => (p.hidden = p.id !== "tab-" + t.dataset.tab));
 }));
+$("s-openlog").onclick = () => window.runtime.BrowserOpenURL("file:///" + state.logPath.replace(/\\/g, "/").replace(/^\//, ""));
 document.querySelectorAll("[data-url]").forEach((b) => (b.onclick = () => window.runtime.BrowserOpenURL(b.dataset.url)));
 $("s-moonlight").onclick = () => go().OpenMoonlight().catch((e) => toast(errText(e), true));
 $("search").oninput = render;

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,12 @@ type App struct {
 
 func main() {
 	a := &App{dir: core.Dir()}
+	// The GUI has no console, so everything (ours, tsnet's, Moonlight's) goes to a file.
+	os.MkdirAll(a.dir, 0o700)
+	if f, err := os.Create(a.logPath()); err == nil {
+		os.Stdout, os.Stderr = f, f
+		log.SetOutput(f)
+	}
 	err := wails.Run(&options.App{
 		Title:            "duskshine",
 		Width:            1100,
@@ -108,6 +115,7 @@ type State struct {
 	Hosting       bool   `json:"hosting"`
 	HostError     string `json:"hostError"`
 	DefaultServer string `json:"defaultServer"`
+	LogPath       string `json:"logPath"`
 
 	Stream    core.StreamPrefs `json:"stream"`
 	HostPrefs core.HostPrefs   `json:"hostPrefs"`
@@ -123,7 +131,7 @@ func (a *App) State() State {
 	return State{
 		LoggedIn: a.cfg.Email != "", Ready: a.node != nil, Error: a.upErr,
 		Email: a.cfg.Email, Server: a.cfg.Server, Name: a.cfg.Name,
-		Hosting: a.stop != nil, HostError: a.hostErr, DefaultServer: core.DefaultServer,
+		Hosting: a.stop != nil, HostError: a.hostErr, DefaultServer: core.DefaultServer, LogPath: a.logPath(),
 		Stream: a.cfg.Stream, HostPrefs: a.cfg.HostPrefs, Displays: a.sun.DisplaysOrNil(), Panel: a.panel(),
 	}
 }
@@ -251,7 +259,15 @@ func (a *App) Devices() ([]Device, error) {
 
 // Connect switches the host to display (if given), pairs if needed and
 // streams; it returns when Moonlight closes.
-func (a *App) Connect(name, display, app string) error {
+func (a *App) logPath() string { return filepath.Join(a.dir, "duskshine.log") }
+
+func (a *App) Connect(name, display, app string) (err error) {
+	log.Printf("connect %s (display %q)", name, display)
+	defer func() {
+		if err != nil {
+			log.Printf("connect %s failed: %v", name, err)
+		}
+	}()
 	a.mu.Lock()
 	n, prefs := a.node, a.cfg.Stream
 	a.mu.Unlock()
