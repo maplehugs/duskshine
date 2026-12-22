@@ -12,8 +12,8 @@ Sunshine web panel to deal with.
 
 ## How it works
 
-- **duskshine-server** handles accounts and introduces devices to each
-  other. It runs [headscale](https://github.com/juanfont/headscale), an
+- **duskshine-server** handles accounts (sign-up is a web page at the
+  server's address) and introduces devices to each other. It runs [headscale](https://github.com/juanfont/headscale), an
   open source WireGuard coordination server, behind an email and
   password login. Every account is an isolated network that can only
   reach its own devices.
@@ -37,8 +37,11 @@ stream keeps working even if the server goes down.
 
 Linux (needs `sunshine` to host and `moonlight` to connect):
 
+Create an account on the server's web page (for the public server, open
+https://ds.5maple.com). Then:
+
 ```sh
-duskshine login -create https://ds.5maple.com you@example.com   # once per device
+duskshine login https://ds.5maple.com you@example.com   # once per device
 duskshine host                  # on the machine you want to reach
 duskshine connect <device>      # from another machine
 duskshine                       # no arguments: guided login + device picker

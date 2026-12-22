@@ -33,11 +33,11 @@ func LoggedIn(dir string) bool {
 	return err == nil
 }
 
-// Login enrolls this phone (creating the account if create) and starts the mesh.
-func Login(dir, server, email, password, name string, create bool) error {
+// Login enrolls this phone and starts the mesh (accounts are made on the server's web page).
+func Login(dir, server, email, password, name string) error {
 	ctx, c := context.WithTimeout(context.Background(), 45*time.Second)
 	defer c()
-	key, err := core.Enroll(ctx, server, email, password, create)
+	key, err := core.Enroll(ctx, server, email, password)
 	if err != nil {
 		return err
 	}

@@ -10,10 +10,12 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"log"
 	"net"
 	"net/http"
@@ -76,6 +78,8 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /ds/enroll", s.enroll)
+	mux.HandleFunc("GET /{$}", s.portal)
+	mux.HandleFunc("POST /{$}", s.portal)
 	mux.HandleFunc("GET /ds/health", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.Handle("/api/", http.NotFoundHandler()) // headscale's admin API stays internal
 	mux.Handle("/", proxy)
@@ -85,77 +89,85 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
 
-type enrollReq struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Create   bool   `json:"create"`
+// errBadInput is returned by checkCreds with a message safe to show users.
+type errBadInput string
+
+func (e errBadInput) Error() string { return string(e) }
+
+func checkCreds(email, password string) (string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if a, err := mail.ParseAddress(email); err != nil || a.Address != email || len(email) > 254 {
+		return "", errBadInput("email inválido")
+	}
+	if len(password) < 8 || len(password) > 72 { // bcrypt caps at 72 bytes
+		return "", errBadInput("la contraseña debe tener entre 8 y 72 caracteres")
+	}
+	return email, nil
 }
 
-// enroll logs a device in (or creates the account) and returns a one-shot
-// pre-auth key for the account's headscale user.
+// createAccount makes a new account; it returns an HTTP status and a message for the user.
+func (s *server) createAccount(email, password, ip string) (int, string) {
+	email, err := checkCreds(email, password)
+	if err != nil {
+		return http.StatusBadRequest, err.Error()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.users[email]; exists {
+		return http.StatusConflict, "ese email ya tiene una cuenta"
+	}
+	if !s.lim.ok("create:"+ip, 5, time.Hour) {
+		return http.StatusTooManyRequests, "demasiadas cuentas nuevas desde esta conexión, intenta más tarde"
+	}
+	s.lim.hit("create:" + ip)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return http.StatusInternalServerError, "algo falló"
+	}
+	id, err := s.hsCreateUser(email)
+	if err != nil {
+		log.Printf("create user: %v", err)
+		return http.StatusBadGateway, "algo falló, intenta de nuevo"
+	}
+	s.users[email] = user{Hash: hash, HSID: id}
+	if err := s.save(); err != nil {
+		log.Printf("save: %v", err)
+		return http.StatusInternalServerError, "no se pudo guardar la cuenta"
+	}
+	return http.StatusOK, ""
+}
+
+// enroll logs a device in and returns a one-shot pre-auth key for the
+// account's headscale user. Accounts are made on the web page, not here.
 func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	var req enrollReq
+	var req struct{ Email, Password string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		httpErr(w, http.StatusBadRequest, "bad json")
 		return
 	}
-	email := strings.ToLower(strings.TrimSpace(req.Email))
-	if a, err := mail.ParseAddress(email); err != nil || a.Address != email || len(email) > 254 {
-		httpErr(w, http.StatusBadRequest, "invalid email")
-		return
-	}
-	if len(req.Password) < 8 || len(req.Password) > 72 { // bcrypt caps at 72 bytes
-		httpErr(w, http.StatusBadRequest, "password must be 8-72 characters")
+	email, err := checkCreds(req.Email, req.Password)
+	if err != nil {
+		httpErr(w, http.StatusUnauthorized, "email o contraseña incorrectos")
 		return
 	}
 	if !s.lim.ok("fail:"+ip, 10, 15*time.Minute) {
-		httpErr(w, http.StatusTooManyRequests, "too many attempts, try later")
+		httpErr(w, http.StatusTooManyRequests, "demasiados intentos, espera un rato")
 		return
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	u, exists := s.users[email]
-	switch {
-	case req.Create && exists:
-		httpErr(w, http.StatusConflict, "account already exists")
+	s.mu.Unlock()
+	// compare against a dummy hash when the account is missing so timing doesn't leak which emails exist
+	hash := u.Hash
+	if !exists {
+		hash = dummyHash
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(req.Password)) != nil || !exists {
+		s.lim.hit("fail:" + ip)
+		httpErr(w, http.StatusUnauthorized, "email o contraseña incorrectos")
 		return
-	case req.Create:
-		if !s.lim.ok("create:"+ip, 5, time.Hour) {
-			httpErr(w, http.StatusTooManyRequests, "too many new accounts from this address")
-			return
-		}
-		s.lim.hit("create:" + ip)
-		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-		if err != nil {
-			httpErr(w, http.StatusInternalServerError, "hash failed")
-			return
-		}
-		id, err := s.hsCreateUser(email)
-		if err != nil {
-			log.Printf("create user: %v", err)
-			httpErr(w, http.StatusBadGateway, "control server error")
-			return
-		}
-		u = user{Hash: hash, HSID: id}
-		s.users[email] = u
-		if err := s.save(); err != nil {
-			log.Printf("save: %v", err)
-			httpErr(w, http.StatusInternalServerError, "could not save account")
-			return
-		}
-	default:
-		// compare against a dummy hash when the account is missing so timing doesn't leak which emails exist
-		hash := u.Hash
-		if !exists {
-			hash = dummyHash
-		}
-		if bcrypt.CompareHashAndPassword(hash, []byte(req.Password)) != nil || !exists {
-			s.lim.hit("fail:" + ip)
-			httpErr(w, http.StatusUnauthorized, "wrong email or password")
-			return
-		}
 	}
 
 	key, err := s.hsPreAuthKey(u.HSID)
@@ -165,6 +177,48 @@ func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"auth_key": key})
+}
+
+// --- web portal: account sign-up ---
+
+//go:embed portal.html
+var portalHTML string
+
+var portalTmpl = template.Must(template.New("portal").Parse(portalHTML))
+
+type portalPage struct {
+	Server, Email, Error string
+	Done                 bool
+}
+
+func (s *server) portal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	page := portalPage{Server: publicURL(r)}
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		page.Email = r.PostFormValue("email")
+		pass := r.PostFormValue("password")
+		switch {
+		case pass != r.PostFormValue("password2"):
+			page.Error = "las contraseñas no coinciden"
+		default:
+			code, msg := s.createAccount(page.Email, pass, s.clientIP(r))
+			page.Done, page.Error = code == http.StatusOK, msg
+			if !page.Done {
+				w.WriteHeader(code)
+			}
+		}
+	}
+	portalTmpl.Execute(w, page)
+}
+
+func publicURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
 }
 
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("duskshine-dummy"), bcrypt.DefaultCost)

@@ -19,7 +19,8 @@ import (
 )
 
 const usage = `usage:
-  duskshine login [-create] [-name device] <server-url> <email>   (password from $DUSKSHINE_PASSWORD or prompt)
+  duskshine login [-name device] <server-url> <email>   (password from $DUSKSHINE_PASSWORD or prompt;
+                                                         create the account first on the server's web page)
   duskshine host [-external-sunshine user:pass]
   duskshine list
   duskshine connect <device> [app]     (app defaults to the host's first one)
@@ -47,7 +48,6 @@ func main() {
 
 	if cmd == "login" {
 		fs := flag.NewFlagSet("login", flag.ExitOnError)
-		create := fs.Bool("create", false, "create the account")
 		host, _ := os.Hostname()
 		name := fs.String("name", host, "this device's name")
 		fs.Parse(args)
@@ -55,7 +55,7 @@ func main() {
 			log.Fatalf(usage, dir)
 		}
 		server, email := strings.TrimRight(fs.Arg(0), "/"), fs.Arg(1)
-		key, err := core.Enroll(ctx, server, email, password(), *create)
+		key, err := core.Enroll(ctx, server, email, password())
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -190,10 +190,10 @@ func interactive(ctx context.Context, dir string) error {
 		if s := ask("server [" + core.DefaultServer + "]: "); s != "" {
 			cfg.Server = strings.TrimRight(s, "/")
 		}
+		fmt.Println("no account yet? create one at " + cfg.Server)
 		cfg.Email = ask("email: ")
-		create := strings.HasPrefix(strings.ToLower(ask("new account? (y/N): ")), "y")
 		cfg.Name, _ = os.Hostname()
-		if key, err = core.Enroll(ctx, cfg.Server, cfg.Email, password(), create); err != nil {
+		if key, err = core.Enroll(ctx, cfg.Server, cfg.Email, password()); err != nil {
 			return err
 		}
 	}
