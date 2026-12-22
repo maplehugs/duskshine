@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -106,7 +107,8 @@ func main() {
 
 	addr := env("LISTEN", ":8000")
 	log.Printf("duskshine-server on %s, headscale at %s, %d accounts", addr, hs, len(s.users))
-	log.Fatal(http.ListenAndServe(addr, mux))
+	// no read/write timeouts: headscale and the relay keep connections open for hours
+	log.Fatal((&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 // errBadInput is returned by checkCreds with a message safe to show users.
@@ -117,10 +119,10 @@ func (e errBadInput) Error() string { return string(e) }
 func checkCreds(email, password string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if a, err := mail.ParseAddress(email); err != nil || a.Address != email || len(email) > 254 {
-		return "", errBadInput("email inválido")
+		return "", errBadInput("That email isn't valid.")
 	}
 	if len(password) < 8 || len(password) > 72 { // bcrypt caps at 72 bytes
-		return "", errBadInput("la contraseña debe tener entre 8 y 72 caracteres")
+		return "", errBadInput("The password must have between 8 and 72 characters.")
 	}
 	return email, nil
 }
@@ -131,30 +133,41 @@ func (s *server) createAccount(email, password, ip string) (int, string) {
 	if err != nil {
 		return http.StatusBadRequest, err.Error()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.users[email]; exists {
-		return http.StatusConflict, "ese email ya tiene una cuenta"
+	taken := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, exists := s.users[email]
+		return exists
+	}
+	if taken() {
+		return http.StatusConflict, "That email already has an account."
 	}
 	if ip != "" { // admins create accounts without the sign-up limit
 		if !s.lim.ok("create:"+ip, 5, time.Hour) {
-			return http.StatusTooManyRequests, "demasiadas cuentas nuevas desde esta conexión, intenta más tarde"
+			return http.StatusTooManyRequests, "Too many new accounts from this connection, try again later."
 		}
 		s.lim.hit("create:" + ip)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return http.StatusInternalServerError, "algo falló"
+		return http.StatusInternalServerError, "Something went wrong, try again."
 	}
+	// Slow work stays outside the lock. If two sign-ups race for one email,
+	// headscale's unique user name lets only the first through.
 	id, err := s.hsCreateUser(email)
 	if err != nil {
+		if taken() {
+			return http.StatusConflict, "That email already has an account."
+		}
 		log.Printf("create user: %v", err)
-		return http.StatusBadGateway, "algo falló, intenta de nuevo"
+		return http.StatusBadGateway, "Something went wrong, try again."
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.users[email] = user{Hash: hash, HSID: id, Created: time.Now().UTC()}
 	if err := s.save(); err != nil {
 		log.Printf("save: %v", err)
-		return http.StatusInternalServerError, "no se pudo guardar la cuenta"
+		return http.StatusInternalServerError, "Something went wrong, try again."
 	}
 	return http.StatusOK, ""
 }
@@ -165,16 +178,16 @@ func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
 	var req struct{ Email, Password, Machine, Host string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-		httpErr(w, http.StatusBadRequest, "bad json")
+		httpErr(w, r, http.StatusBadRequest, "bad json")
 		return
 	}
 	email, err := checkCreds(req.Email, req.Password)
 	if err != nil {
-		httpErr(w, http.StatusUnauthorized, "email o contraseña incorrectos")
+		httpErr(w, r, http.StatusUnauthorized, "Wrong email or password.")
 		return
 	}
 	if !s.lim.ok("fail:"+ip, 10, 15*time.Minute) {
-		httpErr(w, http.StatusTooManyRequests, "demasiados intentos, espera un rato")
+		httpErr(w, r, http.StatusTooManyRequests, "Too many attempts, wait a while.")
 		return
 	}
 
@@ -188,20 +201,21 @@ func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(req.Password)) != nil || !exists {
 		s.lim.hit("fail:" + ip)
-		httpErr(w, http.StatusUnauthorized, "email o contraseña incorrectos")
+		httpErr(w, r, http.StatusUnauthorized, "Wrong email or password.")
 		return
 	}
 
 	key, keyID, err := s.hsPreAuthKey(u.HSID)
 	if err != nil {
 		log.Printf("preauthkey: %v", err)
-		httpErr(w, http.StatusBadGateway, "control server error")
+		httpErr(w, r, http.StatusBadGateway, "Something went wrong, try again.")
 		return
 	}
 	if m := req.Machine; m != "" && len(m) <= 64 {
 		s.mu.Lock()
 		old := s.users[email].Machines[m]
 		u := s.users[email]
+		u.Machines = maps.Clone(u.Machines) // other goroutines may be reading the old one
 		if u.Machines == nil {
 			u.Machines = map[string]string{}
 		}
@@ -351,6 +365,9 @@ func (l *limiter) ok(key string, max int, per time.Duration) bool {
 	defer l.mu.Unlock()
 	w := l.hits[key]
 	if w == nil || time.Now().After(w.reset) {
+		if len(l.hits) > 10000 { // forget expired windows so this can't grow forever
+			maps.DeleteFunc(l.hits, func(_ string, w *window) bool { return time.Now().After(w.reset) })
+		}
 		l.hits[key] = &window{reset: time.Now().Add(per)}
 		return true
 	}
@@ -377,8 +394,8 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func httpErr(w http.ResponseWriter, code int, msg string) {
+func httpErr(w http.ResponseWriter, r *http.Request, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	json.NewEncoder(w).Encode(map[string]string{"error": tr(pickLang(r), msg)})
 }

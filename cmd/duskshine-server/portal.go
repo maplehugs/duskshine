@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -142,23 +141,17 @@ var portalFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var portalTmpl = template.Must(template.New("").Funcs(template.FuncMap{
-	"since": func(t time.Time) string {
-		if t.IsZero() {
-			return "—"
-		}
-		d := time.Since(t)
-		switch {
-		case d < time.Minute:
-			return "ahora"
-		case d < time.Hour:
-			return strconv.Itoa(int(d.Minutes())) + " min"
-		case d < 48*time.Hour:
-			return strconv.Itoa(int(d.Hours())) + " h"
-		}
-		return strconv.Itoa(int(d.Hours()/24)) + " días"
-	},
-}).ParseFS(portalFS, "portal.html"))
+// one parsed copy of the template per language
+var portalTmpl = map[string]*template.Template{}
+
+func init() {
+	for lang := range langs {
+		portalTmpl[lang] = template.Must(template.New("").Funcs(template.FuncMap{
+			"t":   func(s string) string { return tr(lang, s) },
+			"ago": func(t time.Time) string { return ago(lang, t) },
+		}).ParseFS(portalFS, "portal.html"))
+	}
+}
 
 type device struct {
 	ID, Name, OS string
@@ -175,7 +168,10 @@ type accountRow struct {
 }
 
 type page struct {
-	Page, Title   string
+	Page, Title   string // Title, Error and Notice are in English; render translates them
+	Lang          string
+	OtherLang     string // the one the footer link switches to
+	OtherLangName string
 	Server        string
 	Email         string // signed-in account
 	Admin         bool
@@ -198,6 +194,15 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, p page, code int
 	p.SignupOpen, p.Captcha = s.settings.SignupOpen, s.settings.Captcha
 	s.mu.Unlock()
 	p.Server = publicURL(r)
+	p.Lang = pickLang(r)
+	p.OtherLang, p.OtherLangName = "es", langs["es"]
+	if p.Lang == "es" {
+		p.OtherLang, p.OtherLangName = "en", langs["en"]
+	}
+	p.Title, p.Error, p.Notice = tr(p.Lang, p.Title), tr(p.Lang, p.Error), tr(p.Lang, p.Notice)
+	if _, ok := langs[r.URL.Query().Get("lang")]; ok { // picked by hand: remember it
+		http.SetCookie(w, &http.Cookie{Name: langCookie, Value: p.Lang, Path: "/", MaxAge: 365 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	}
 	p.Admin = p.Email != "" && s.admins[p.Email]
 	script, frames := "'none'", "'none'"
 	if p.Captcha.on() && (p.Page == "signup" || p.Page == "login") {
@@ -207,18 +212,23 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, p page, code int
 	}
 	p.Captcha.Secret = "" // never rendered
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Vary", "Accept-Language, Cookie")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(p.Server, "https") {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; script-src "+script+
 		"; frame-src "+frames+"; connect-src "+script+"; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(code)
-	if err := portalTmpl.ExecuteTemplate(w, "page", p); err != nil {
+	if err := portalTmpl[p.Lang].ExecuteTemplate(w, "page", p); err != nil {
 		log.Printf("render %s: %v", p.Page, err)
 	}
 }
 
 func (s *server) portalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		s.render(w, r, page{Page: "home", Title: "Tus computadoras, desde cualquier lado", Email: s.who(r)}, http.StatusOK)
+		s.render(w, r, page{Page: "home", Title: "Your computers, from anywhere", Email: s.who(r)}, http.StatusOK)
 	})
 	static := http.FileServerFS(staticFS)
 	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +277,7 @@ func (s *server) signedIn(h http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *server) signupPage(w http.ResponseWriter, r *http.Request) {
-	p := page{Page: "signup", Title: "Crear cuenta", Email: s.who(r)}
+	p := page{Page: "signup", Title: "Create account", Email: s.who(r)}
 	if r.Method != http.MethodPost {
 		s.render(w, r, p, http.StatusOK)
 		return
@@ -281,11 +291,11 @@ func (s *server) signupPage(w http.ResponseWriter, r *http.Request) {
 	code := http.StatusBadRequest
 	switch {
 	case !open:
-		p.Error, code = "El registro está cerrado en este servidor.", http.StatusForbidden
+		p.Error, code = "Sign-up is closed on this server.", http.StatusForbidden
 	case pass != r.PostFormValue("password2"):
-		p.Error = "Las contraseñas no coinciden."
+		p.Error = "The passwords don't match."
 	case !cap.verify(r, ip):
-		p.Error = "Completa la verificación de que no eres un robot."
+		p.Error = "Complete the check that you're not a robot."
 	default:
 		var msg string
 		if code, msg = s.createAccount(p.Form, pass, ip); code == http.StatusOK {
@@ -294,7 +304,7 @@ func (s *server) signupPage(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/account?new=1", http.StatusSeeOther)
 			return
 		}
-		p.Error = upper(msg)
+		p.Error = msg
 	}
 	s.render(w, r, p, code)
 }
@@ -305,28 +315,28 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/account", http.StatusSeeOther)
 			return
 		}
-		s.render(w, r, page{Page: "login", Title: "Iniciar sesión"}, http.StatusOK)
+		s.render(w, r, page{Page: "login", Title: "Sign in"}, http.StatusOK)
 		return
 	}
-	p := page{Page: "login", Title: "Iniciar sesión", Form: r.PostFormValue("email")}
+	p := page{Page: "login", Title: "Sign in", Form: r.PostFormValue("email")}
 	ip := s.clientIP(r)
 	s.mu.Lock()
 	cap := s.settings.Captcha
 	s.mu.Unlock()
 	if !s.lim.ok("fail:"+ip, 10, 15*time.Minute) {
-		p.Error = "Demasiados intentos, espera un rato."
+		p.Error = "Too many attempts, wait a while."
 		s.render(w, r, p, http.StatusTooManyRequests)
 		return
 	}
 	if !cap.verify(r, ip) {
-		p.Error = "Completa la verificación de que no eres un robot."
+		p.Error = "Complete the check that you're not a robot."
 		s.render(w, r, p, http.StatusBadRequest)
 		return
 	}
 	email, ok := s.checkPassword(p.Form, r.PostFormValue("password"))
 	if !ok {
 		s.lim.hit("fail:" + ip)
-		p.Error = "Email o contraseña incorrectos."
+		p.Error = "Wrong email or password."
 		s.render(w, r, p, http.StatusUnauthorized)
 		return
 	}
@@ -350,37 +360,53 @@ func (s *server) checkPassword(email, password string) (string, bool) {
 
 func (s *server) accountPage(w http.ResponseWriter, r *http.Request) {
 	email := s.who(r)
-	p := page{Page: "account", Title: "Tu cuenta", Email: email}
+	p := page{Page: "account", Title: "Your account", Email: email}
 	if r.URL.Query().Get("new") == "1" {
-		p.Notice = "Cuenta creada. Descarga duskshine e inicia sesión con este email."
+		p.Notice = "Account created. Download duskshine and sign in with this email."
 	}
 	if r.Method == http.MethodPost {
 		switch r.PostFormValue("action") {
 		case "device-delete":
 			if err := s.deleteDevice(email, r.PostFormValue("id")); err != nil {
-				p.Error = "No se pudo quitar el dispositivo."
+				p.Error = "Couldn't remove the device."
 			} else {
-				p.Notice = "Dispositivo quitado. Tendrá que iniciar sesión otra vez."
+				p.Notice = "Device removed. It will have to sign in again."
+			}
+		case "delete":
+			if s.admins[email] { // ADMIN_EMAILS would hand the admin page to whoever signs up with it next
+				p.Error = "Admin accounts can't be deleted here."
+			} else if !s.lim.ok("fail:"+s.clientIP(r), 10, 15*time.Minute) {
+				p.Error = "Too many attempts, wait a while."
+			} else if _, ok := s.checkPassword(email, r.PostFormValue("current")); !ok {
+				s.lim.hit("fail:" + s.clientIP(r))
+				p.Error = "The current password is wrong."
+			} else if err := s.deleteAccount(email); err != nil {
+				log.Printf("delete own account: %v", err)
+				p.Error = "Couldn't delete the account."
+			} else {
+				http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1})
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
 			}
 		case "password":
 			cur, n1, n2 := r.PostFormValue("current"), r.PostFormValue("new"), r.PostFormValue("new2")
 			if _, ok := s.checkPassword(email, cur); !ok {
-				p.Error = "La contraseña actual no es correcta."
+				p.Error = "The current password is wrong."
 			} else if n1 != n2 {
-				p.Error = "Las contraseñas nuevas no coinciden."
+				p.Error = "The new passwords don't match."
 			} else if err := s.setPassword(email, n1); err != nil {
-				p.Error = upper(err.Error())
+				p.Error = err.Error()
 			} else {
 				c, _ := r.Cookie(sessionCookie)
 				s.endSessions(email, c.Value)
-				p.Notice = "Contraseña cambiada."
+				p.Notice = "Password changed."
 			}
 		}
 	}
 	devs, err := s.devices()
 	if err != nil {
 		log.Printf("devices: %v", err)
-		p.Error = "No se pudo leer la lista de dispositivos."
+		p.Error = "Couldn't read the device list."
 	}
 	s.mu.Lock()
 	id := s.users[email].HSID
@@ -395,7 +421,7 @@ func (s *server) adminPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/account", http.StatusSeeOther)
 		return
 	}
-	p := page{Page: "admin", Title: "Administración", Email: email, Providers: map[string]string{}}
+	p := page{Page: "admin", Title: "Admin", Email: email, Providers: map[string]string{}}
 	for k, v := range captchaProviders {
 		p.Providers[k] = v.Name
 	}
@@ -420,38 +446,38 @@ func (s *server) adminPage(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.Unlock()
 			if err != nil {
-				p.Error = "No se pudieron guardar los ajustes."
+				p.Error = "Couldn't save the settings."
 			} else {
-				p.Notice = "Ajustes guardados."
+				p.Notice = "Settings saved."
 			}
 		case "create":
 			if code, msg := s.createAccount(target, r.PostFormValue("password"), ""); code != http.StatusOK {
-				p.Error, p.Form = upper(msg), target
+				p.Error, p.Form = msg, target
 			} else {
-				p.Notice = "Cuenta " + target + " creada."
+				p.Notice = "Account created."
 			}
 		case "password":
 			if err := s.setPassword(target, r.PostFormValue("password")); err != nil {
-				p.Error = upper(err.Error())
+				p.Error = err.Error()
 			} else {
 				s.endSessions(target, "")
-				p.Notice = "Contraseña de " + target + " cambiada."
+				p.Notice = "Password changed."
 			}
 		case "delete":
 			if target == email {
-				p.Error = "No puedes borrar tu propia cuenta desde aquí."
+				p.Error = "You can't delete your own account here."
 			} else if err := s.deleteAccount(target); err != nil {
 				log.Printf("delete %s: %v", target, err)
-				p.Error = "No se pudo borrar la cuenta."
+				p.Error = "Couldn't delete the account."
 			} else {
-				p.Notice = "Cuenta " + target + " borrada."
+				p.Notice = "Account deleted."
 			}
 		}
 	}
 	devs, err := s.devices()
 	if err != nil {
 		log.Printf("devices: %v", err)
-		p.Error = "No se pudo leer la lista de dispositivos."
+		p.Error = "Couldn't read the device list."
 	}
 	s.mu.Lock()
 	for e, u := range s.users {
@@ -471,13 +497,6 @@ func (s *server) adminPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, p, http.StatusOK)
 }
 
-func upper(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:] + "."
-}
-
 // --- account operations ---
 
 func (s *server) setPassword(email, password string) error {
@@ -492,7 +511,7 @@ func (s *server) setPassword(email, password string) error {
 	defer s.mu.Unlock()
 	u, ok := s.users[email]
 	if !ok {
-		return errBadInput("esa cuenta no existe")
+		return errBadInput("That account doesn't exist.")
 	}
 	u.Hash = hash
 	s.users[email] = u
@@ -557,10 +576,10 @@ func (s *server) deleteAccount(email string) error {
 	if err := s.hsCall("DELETE", "/api/v1/user/"+url.PathEscape(u.HSID), nil, &struct{}{}); err != nil {
 		return err
 	}
+	s.endSessions(email, "")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.users, email)
-	s.endSessions(email, "")
 	return s.save()
 }
 

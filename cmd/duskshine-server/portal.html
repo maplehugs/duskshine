@@ -1,10 +1,15 @@
 {{define "page"}}<!DOCTYPE html>
-<html lang="es">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
 <title>{{.Title}} · duskshine</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+{{if eq .Page "home"}}<meta name="description" content="{{t "Play or work on your computer from another PC or your phone. Open source remote desktop and game streaming built on Sunshine and Moonlight."}}">
+<meta property="og:title" content="duskshine">
+<meta property="og:description" content="{{t "Play or work on your computer from another PC or your phone. Open source remote desktop and game streaming built on Sunshine and Moonlight."}}">
+<meta property="og:image" content="{{.Server}}/static/computers.webp">{{end}}
 <style>
   :root { color-scheme: dark; --bg: #111216; --panel: #17181d; --card: #1c1d23; --line: #2a2c34; --text: #e9eaee; --dim: #9a9ca7;
           --accent: #e8833a; --accent-hi: #f0924d; --ok: #3fb97a; --bad: #e05a5a; --warn: #d9a23a; }
@@ -25,6 +30,7 @@
   input[type=email], input[type=password], input[type=text], select {
     display: block; width: 100%; margin-top: 6px; padding: 10px 12px; border-radius: 7px; border: 1px solid var(--line);
     background: var(--bg); color: var(--text); font: inherit; }
+  .btn:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   input:focus, select:focus { outline: none; border-color: var(--accent); }
   .btn { display: inline-block; border: 0; border-radius: 7px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer;
     background: #262830; color: var(--text); }
@@ -104,30 +110,6 @@
   .btn.ghost { background: transparent; border: 1px solid var(--line); }
   .btn.ghost:hover { background: var(--card); }
   .note { margin-top: 16px; font-size: 13px; color: var(--dim); }
-  .mock { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: 0 30px 60px rgba(0,0,0,.35); }
-  .mock .tb { height: 34px; background: #0b0c0f; display: flex; align-items: center; gap: 7px; padding: 0 14px; }
-  .mock .tb i { width: 10px; height: 10px; border-radius: 50%; background: #2a2c34; }
-  .mock .in { display: flex; min-height: 300px; }
-  .mock .rl { width: 58px; background: #0b0c0f; padding: 14px 0; display: flex; flex-direction: column; align-items: center; gap: 14px; }
-  .mock .rl b { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); }
-  .mock .rl i { width: 26px; height: 26px; border-radius: 6px; background: var(--card); }
-  .mock .ct { flex: 1; padding: 18px; }
-  .mock .ct h4 { margin: 0 0 12px; font-size: 14px; }
-  .mock .hostrow { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; margin-bottom: 14px; font-size: 12px; }
-  .mock .hostrow span { flex: 1; color: var(--ok); }
-  .mock .sw { width: 30px; height: 17px; border-radius: 9px; background: var(--accent); position: relative; }
-  .mock .sw::after { content: ""; position: absolute; right: 2px; top: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; }
-  .mock .pcs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .mock .pc { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 12px; }
-  .mock .pc .th { height: 62px; background: #15161b; display: grid; place-items: center; }
-  .mock .pc .th i { width: 34px; height: 22px; border: 2px solid #4a4d58; border-radius: 3px; }
-  .mock .pc .bd { padding: 9px 10px; }
-  .mock .pc .bd b { display: block; margin-bottom: 3px; }
-  .mock .pc .bd small { color: var(--dim); display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
-  .mock .pc .bd small::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
-  .mock .pc.off .bd small::before { background: #565965; }
-  .mock .pc .go { height: 22px; border-radius: 5px; background: var(--accent); }
-  .mock .pc.off .go { background: #262830; }
   section.band { border-top: 1px solid var(--line); padding: 72px 0; }
   section.band.shade { background: var(--panel); }
   .eyebrow { color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 10px; }
@@ -156,14 +138,13 @@
   footer.ft .wrap { display: flex; gap: 24px; padding: 26px 32px; font-size: 13px; color: var(--dim); }
   footer.ft .wrap span { flex: 1; }
   footer.ft a { color: var(--dim); }
-  @media (max-width: 900px) { .hero { grid-template-columns: 1fr; padding-top: 32px; } .hero h1 { font-size: 38px; } .feats, .steps, .dls { grid-template-columns: 1fr; } .top nav { display: none; } }
+  @media (max-width: 900px) { .hero { grid-template-columns: 1fr; padding-top: 32px; } .hero h1 { font-size: 38px; } .feats, .steps, .dls { grid-template-columns: 1fr; } .top nav { display: none; } .top { justify-content: space-between; gap: 16px; padding: 16px 20px; white-space: nowrap; } .top .brand { flex: 1; } .top .btn { padding: 8px 12px; font-size: 14px; } .wrap { padding: 0 20px; } section.band { padding: 52px 0; } .band h2 { font-size: 25px; } footer.ft .wrap { flex-wrap: wrap; padding: 22px 20px; } footer.ft .wrap span { flex-basis: 100%; } .bar { flex-wrap: wrap; gap: 12px; padding: 12px 20px; } .bar nav { order: 3; flex-basis: 100%; } .bar .me { flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; } main { padding: 24px 20px; } .card { overflow-x: auto; } }
   .shot { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .shot .tb { height: 30px; background: #0b0c0f; display: flex; align-items: center; gap: 7px; padding: 0 12px; }
   .shot .tb i { width: 10px; height: 10px; border-radius: 50%; background: #2a2c34; }
   .shot .tb span { margin-left: 8px; font-size: 12px; color: var(--dim); }
   .shot img, .shot video { display: block; width: 100%; height: auto; }
   .hero-shot { box-shadow: 0 30px 60px rgba(0,0,0,.35); }
-  .video { max-width: 960px; margin: 0 auto 34px; box-shadow: 0 30px 60px rgba(0,0,0,.35); }
   .gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
   .gallery figure { margin: 0; }
   .gallery figcaption { margin-top: 12px; color: var(--dim); font-size: 14px; }
@@ -176,78 +157,77 @@
 {{if eq .Page "home"}}
 <header class="top">
   <a class="brand" href="/"><span class="mark"></span>duskshine</a>
-  <nav><a href="#app">La app</a><a href="#descargar">Descargar</a><a href="#como">Cómo funciona</a><a href="https://github.com/maplehugs/duskshine">GitHub</a></nav>
-  {{if .Email}}<a class="btn" href="/account">Tu cuenta</a>{{else}}<a class="link" href="/login">Iniciar sesión</a>{{if .SignupOpen}}<a class="btn primary" href="/signup">Crear cuenta</a>{{end}}{{end}}
+  <nav><a href="#app">{{t "The app"}}</a><a href="#como">{{t "How it works"}}</a><a href="#descargar">{{t "Download"}}</a><a href="https://github.com/maplehugs/duskshine">GitHub</a></nav>
+  {{if .Email}}<a class="btn" href="/account">{{t "Your account"}}</a>{{else}}<a class="link" href="/login">{{t "Sign in"}}</a>{{if .SignupOpen}}<a class="btn primary" href="/signup">{{t "Create account"}}</a>{{end}}{{end}}
 </header>
 <div class="wrap">
   <div class="hero">
     <div>
-      <h1>Tu pc, en <em>cualquier</em> pantalla.</h1>
-      <p class="lead">Juega o trabaja en tu computadora desde otra pc o tu celular, con la latencia baja de Sunshine y Moonlight. Inicias sesión, eliges tu pc y te conectas.</p>
+      <h1>{{t "Your PC, on"}} <em>{{t "any"}}</em> {{t "screen."}}</h1>
+      <p class="lead">{{t "Play or work on your computer from another PC or your phone, with the low latency of Sunshine and Moonlight. Sign in, pick your PC, connect."}}</p>
       <div class="cta">
-        {{if .SignupOpen}}<a class="btn primary" href="/signup">Crear cuenta gratis</a>{{end}}
-        <a class="btn ghost" href="#descargar">Descargar</a>
+        {{if .SignupOpen}}<a class="btn primary" href="/signup">{{t "Create a free account"}}</a>{{end}}
+        <a class="btn ghost" href="#descargar">{{t "Download"}}</a>
       </div>
-      <p class="note">Sin abrir puertos ni configurar el router. Código abierto.</p>
+      <p class="note">{{t "No ports to open, no router to set up. Open source."}}</p>
     </div>
-    <div class="shot hero-shot"><div class="tb"><i></i><i></i><i></i><span>duskshine</span></div><img src="/static/computers.webp" width="1100" height="700" alt="La app de duskshine con la lista de computadoras y el botón Conectar"></div>
+    <div class="shot hero-shot"><div class="tb"><i></i><i></i><i></i><span>duskshine</span></div>
+      <video src="/static/tour.mp4" autoplay muted loop playsinline width="900" height="620" poster="/static/computers.webp" aria-label="{{t "The duskshine app: picking a computer and connecting"}}"></video></div>
   </div>
 </div>
 
 <section class="band" id="app">
   <div class="wrap">
-    <p class="eyebrow">La app</p>
-    <h2>Abres, eliges tu pc y te conectas.</h2>
-    <p class="sub">Tus computadoras en una lista. La primera vez se emparejan solas y después es un clic.</p>
-    <div class="shot video"><div class="tb"><i></i><i></i><i></i><span>duskshine</span></div>
-      <video src="/static/tour.mp4" autoplay muted loop playsinline width="1100" height="700" poster="/static/computers.webp"></video></div>
+    <p class="eyebrow">{{t "The app"}}</p>
+    <h2>{{t "Open it, pick your PC, connect."}}</h2>
+    <p class="sub">{{t "All your computers in one list. They pair by themselves the first time; after that it is one click."}}</p>
     <div class="gallery">
-      <figure><div class="shot"><img src="/static/connecting.webp" loading="lazy" width="1100" height="700" alt="Menú de una computadora para elegir el monitor"></div>
-        <figcaption><b>Elige el monitor.</b> Desde el menú de cada pc escoges qué pantalla ver, y ves la latencia y si la conexión es directa.</figcaption></figure>
-      <figure><div class="shot"><img src="/static/settings-client.webp" loading="lazy" width="1100" height="700" alt="Ajustes del cliente: resolución, fps, bitrate y códec"></div>
-        <figcaption><b>Todo Moonlight.</b> Resolución, fps, bitrate, códec, HDR, mouse y controles, con una explicación en cada opción.</figcaption></figure>
-      <figure><div class="shot"><img src="/static/settings-host.webp" loading="lazy" width="1100" height="700" alt="Ajustes del host: hosting, pantalla, encoder y captura"></div>
-        <figcaption><b>Hostea con un switch.</b> Pantalla, encoder y captura de Sunshine, y su panel completo si lo necesitas.</figcaption></figure>
+      <figure><div class="shot"><img src="/static/menu.webp" loading="lazy" width="760" height="520" alt="{{t "A computer’s menu, with its monitors"}}"></div>
+        <figcaption><b>{{t "Pick the monitor."}}</b> {{t "Each PC’s menu lets you choose which screen to see, and shows its latency and whether the connection is direct."}}</figcaption></figure>
+      <figure><div class="shot"><img src="/static/settings-client.webp" loading="lazy" width="760" height="520" alt="{{t "Client settings: resolution, fps, bitrate and codec"}}"></div>
+        <figcaption><b>{{t "All of Moonlight."}}</b> {{t "Resolution, fps, bitrate, codec, HDR, mouse and controllers, each with a short explanation."}}</figcaption></figure>
+      <figure><div class="shot"><img src="/static/settings-host.webp" loading="lazy" width="760" height="520" alt="{{t "Host settings: hosting, display, encoder and capture"}}"></div>
+        <figcaption><b>{{t "Host with one switch."}}</b> {{t "Sunshine’s display, encoder and capture options, and its full panel when you need it."}}</figcaption></figure>
     </div>
   </div>
 </section>
 
 <section class="band shade">
   <div class="wrap">
-    <p class="eyebrow">Por qué duskshine</p>
-    <h2>Lo fácil de Parsec, lo abierto de Moonlight.</h2>
-    <p class="sub">Streaming de juego y escritorio con cuentas, sin pelearte con IPs, puertos ni PINs.</p>
+    <p class="eyebrow">{{t "Why duskshine"}}</p>
+    <h2>{{t "As easy as Parsec, as open as Moonlight."}}</h2>
+    <p class="sub">{{t "Game and desktop streaming with an account, instead of IPs, ports and PINs."}}</p>
     <div class="feats">
-      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg></div><h3>Sin abrir puertos</h3><p>La conexión atraviesa NAT y routers por sí sola, con un relé cifrado de respaldo.</p></div>
-      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div><h3>Directo entre equipos</h3><p>El video va de tu pc a tu pantalla. Este servidor solo los presenta.</p></div>
-      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg></div><h3>Baja latencia</h3><p>Sunshine y Moonlight por debajo: HEVC y AV1, hasta 4K y 120 fps.</p></div>
-      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><h3>Solo tus equipos</h3><p>Cada cuenta es su propia red privada. Nadie más ve tus pcs.</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg></div><h3>{{t "No open ports"}}</h3><p>{{t "Connections get through NAT and routers on their own, with an encrypted relay as a fallback."}}</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div><h3>{{t "Straight between devices"}}</h3><p>{{t "Video goes from your PC to your screen. This server only introduces them."}}</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg></div><h3>{{t "Low latency"}}</h3><p>{{t "Sunshine and Moonlight underneath: hardware HEVC and AV1, 4K and high frame rates."}}</p></div>
+      <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><h3>{{t "Only your devices"}}</h3><p>{{t "Every account is its own private network. Nobody else sees your PCs."}}</p></div>
     </div>
   </div>
 </section>
 
 <section class="band" id="como">
   <div class="wrap">
-    <p class="eyebrow">Cómo funciona</p>
-    <h2>Tres pasos y ya.</h2>
-    <p class="sub">La primera vez que te conectas a una pc se empareja sola, sin PIN.</p>
+    <p class="eyebrow">{{t "How it works"}}</p>
+    <h2>{{t "Three steps."}}</h2>
+    <p class="sub">{{t "The first time you connect to a PC it pairs by itself, with no PIN."}}</p>
     <div class="steps">
-      <div class="step"><h3>Crea tu cuenta</h3><p>Un email y una contraseña. Es lo único que vas a escribir.</p></div>
-      <div class="step"><h3>Activa Hosting en tu pc</h3><p>Abre duskshine en la computadora que quieres usar desde lejos e inicia sesión.</p></div>
-      <div class="step"><h3>Conéctate desde donde sea</h3><p>En la otra pc o en tu celular, elige tu computadora y dale a Conectar.</p></div>
+      <div class="step"><h3>{{t "Create your account"}}</h3><p>{{t "An email and a password. That is all you will type."}}</p></div>
+      <div class="step"><h3>{{t "Turn on Hosting on your PC"}}</h3><p>{{t "Install Sunshine and open duskshine on the computer you want to reach, then sign in."}}</p></div>
+      <div class="step"><h3>{{t "Connect from anywhere"}}</h3><p>{{t "On the other PC or your phone, pick your computer and press Connect."}}</p></div>
     </div>
   </div>
 </section>
 
 <section class="band shade" id="descargar">
   <div class="wrap">
-    <p class="eyebrow">Descargar</p>
-    <h2>Para tus equipos.</h2>
-    <p class="sub">Al abrir la app usa el servidor <b>{{.Server}}</b>.</p>
+    <p class="eyebrow">{{t "Download"}}</p>
+    <h2>{{t "For your devices."}}</h2>
+    <p class="sub">{{t "When you open the app, use this server:"}} <b>{{.Server}}</b></p>
     <div class="dls">
-      <div class="dl"><h3>Windows</h3><p>Portable, sin instalar. Trae Moonlight incluido.</p><a class="btn primary" href="https://github.com/maplehugs/duskshine/releases/latest">Descargar .zip</a></div>
-      <div class="dl"><h3>Linux</h3><p>Necesita <code>sunshine</code> para hostear y <code>moonlight</code> para conectarse.</p><a class="btn" href="https://github.com/maplehugs/duskshine/releases/latest">Descargar</a></div>
-      <div class="dl"><h3>Android</h3><p>Para conectarte desde el celular o una tablet.</p><a class="btn" href="https://github.com/maplehugs/duskshine/releases/latest">Descargar .apk</a></div>
+      <div class="dl"><h3>Windows</h3><p>{{t "Portable, nothing to install. Moonlight is included."}}</p><a class="btn primary" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-portable-win64.zip">{{t "Download .zip"}}</a></div>
+      <div class="dl"><h3>Linux</h3><p>{{t "Uses your distro’s Sunshine to host and Moonlight to connect."}}</p><a class="btn" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-linux-x64.tar.gz">{{t "Download .tar.gz"}}</a></div>
+      <div class="dl"><h3>Android</h3><p>{{t "To connect from a phone or tablet."}}</p><a class="btn" href="https://github.com/maplehugs/duskshine/releases/latest/download/duskshine-android.apk">{{t "Download .apk"}}</a></div>
     </div>
   </div>
 </section>
@@ -255,56 +235,56 @@
 {{if .SignupOpen}}
 <section class="band final">
   <div class="wrap">
-    <h2>Tu pc te está esperando.</h2>
-    <p class="sub">Crea tu cuenta en este servidor y conéctate en un par de minutos.</p>
-    <div class="cta"><a class="btn primary" href="/signup">Crear cuenta</a><a class="btn ghost" href="/login">Iniciar sesión</a></div>
+    <h2>{{t "Your PC is waiting."}}</h2>
+    <p class="sub">{{t "Create an account on this server and connect in a couple of minutes."}}</p>
+    <div class="cta"><a class="btn primary" href="/signup">{{t "Create account"}}</a><a class="btn ghost" href="/login">{{t "Sign in"}}</a></div>
   </div>
 </section>
 {{end}}
-<footer class="ft"><div class="wrap"><span>duskshine · hecho con Sunshine y Moonlight</span><a href="https://github.com/maplehugs/duskshine">Código</a><a href="https://github.com/maplehugs/duskshine#self-host-the-server">Hostea tu propio servidor</a></div></footer>
+<footer class="ft"><div class="wrap"><span>duskshine · {{t "built with Sunshine and Moonlight"}}</span><a href="?lang={{.OtherLang}}">{{.OtherLangName}}</a><a href="https://github.com/maplehugs/duskshine">{{t "Source"}}</a><a href="https://github.com/maplehugs/duskshine#privacy-policy">{{t "Privacy"}}</a><a href="https://github.com/maplehugs/duskshine#self-host-the-server">{{t "Host your own server"}}</a></div></footer>
 {{else if or (eq .Page "signup") (eq .Page "login")}}
 <div class="split">
   <aside class="side">
     <a class="brand" href="/"><span class="mark"></span>duskshine</a>
     <div class="pitch">
-      <h1>Tus computadoras, desde cualquier lado.</h1>
-      <p class="dim">Juega o trabaja en tu pc desde otra computadora o tu celular. Inicias sesión y listo.</p>
+      <h1>{{t "Your computers, from anywhere."}}</h1>
+      <p class="dim">{{t "Play or work on your PC from another computer or your phone. Sign in and go."}}</p>
       <ul>
-        <li><b>Sin abrir puertos.</b> La conexión atraviesa routers por sí sola.</li>
-        <li><b>Directo entre tus equipos.</b> El video no pasa por este servidor.</li>
-        <li><b>Solo tus dispositivos.</b> Cada cuenta es una red privada.</li>
+        <li><b>{{t "No open ports."}}</b> {{t "Connections get through routers on their own."}}</li>
+        <li><b>{{t "Straight between your devices."}}</b> {{t "Video doesn’t go through this server unless a direct path fails."}}</li>
+        <li><b>{{t "Only your devices."}}</b> {{t "Every account is a private network."}}</li>
       </ul>
     </div>
-    <p class="foot">Hecho con Sunshine y Moonlight · <a href="https://github.com/maplehugs/duskshine">código abierto</a></p>
+    <p class="foot"><a href="https://github.com/maplehugs/duskshine">{{t "Open source"}}</a> · <a href="https://github.com/maplehugs/duskshine#privacy-policy">{{t "Privacy"}}</a> · <a href="?lang={{.OtherLang}}">{{.OtherLangName}}</a></p>
   </aside>
   <div class="formside"><div class="form">
   {{if eq .Page "signup"}}
-    <h1>Crear cuenta</h1>
-    <p class="dim">Con esta cuenta inicias sesión en todos tus dispositivos.</p>
+    <h1>{{t "Create account"}}</h1>
+    <p class="dim">{{t "You will sign in with it on all your devices."}}</p>
     {{if .Error}}<div class="msg err">{{.Error}}</div>{{end}}
     {{if .SignupOpen}}
     <form method="post" action="/signup">
       <label>Email<input name="email" type="email" autocomplete="email" required value="{{.Form}}"></label>
-      <label>Contraseña<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required placeholder="8 caracteres o más"></label>
-      <label>Repite la contraseña<input name="password2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      <label>{{t "Password"}}<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required placeholder="{{t "8 characters or more"}}"></label>
+      <label>{{t "Repeat the password"}}<input name="password2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
       {{if .CaptchaClass}}<div class="captcha {{.CaptchaClass}}" data-sitekey="{{.Captcha.SiteKey}}" data-theme="dark"></div>{{end}}
-      <button class="btn primary wide" type="submit">Crear cuenta</button>
+      <button class="btn primary wide" type="submit">{{t "Create account"}}</button>
     </form>
     {{else}}
-    <div class="msg err">El registro está cerrado en este servidor. Pídele una cuenta a quien lo administra.</div>
+    <div class="msg err">{{t "Sign-up is closed on this server. Ask whoever runs it for an account."}}</div>
     {{end}}
-    <p class="alt">¿Ya tienes cuenta? <a href="/login">Inicia sesión</a></p>
+    <p class="alt">{{t "Already have an account?"}} <a href="/login">{{t "Sign in"}}</a></p>
   {{else}}
-    <h1>Iniciar sesión</h1>
-    <p class="dim">Administra tus dispositivos y tu contraseña.</p>
+    <h1>{{t "Sign in"}}</h1>
+    <p class="dim">{{t "Manage your devices and your password."}}</p>
     {{if .Error}}<div class="msg err">{{.Error}}</div>{{end}}
     <form method="post" action="/login">
       <label>Email<input name="email" type="email" autocomplete="username" required value="{{.Form}}"></label>
-      <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
+      <label>{{t "Password"}}<input name="password" type="password" autocomplete="current-password" required></label>
       {{if .CaptchaClass}}<div class="captcha {{.CaptchaClass}}" data-sitekey="{{.Captcha.SiteKey}}" data-theme="dark"></div>{{end}}
-      <button class="btn primary wide" type="submit">Iniciar sesión</button>
+      <button class="btn primary wide" type="submit">{{t "Sign in"}}</button>
     </form>
-    {{if .SignupOpen}}<p class="alt">¿No tienes cuenta? <a href="/signup">Créala aquí</a></p>{{end}}
+    {{if .SignupOpen}}<p class="alt">{{t "No account yet?"}} <a href="/signup">{{t "Create one"}}</a></p>{{end}}
   {{end}}
   </div></div>
 </div>
@@ -312,79 +292,89 @@
 <header class="bar">
   <a class="brand" href="/"><span class="mark"></span>duskshine</a>
   <nav>
-    <a href="/account" {{if eq .Page "account"}}class="on"{{end}}>Tu cuenta</a>
-    {{if .Admin}}<a href="/admin" {{if eq .Page "admin"}}class="on"{{end}}>Administración</a>{{end}}
+    <a href="/account" {{if eq .Page "account"}}class="on"{{end}}>{{t "Your account"}}</a>
+    {{if .Admin}}<a href="/admin" {{if eq .Page "admin"}}class="on"{{end}}>{{t "Admin"}}</a>{{end}}
   </nav>
   <span class="me">{{.Email}}</span>
-  <form method="post" action="/logout"><button class="btn small" type="submit">Salir</button></form>
+  <form method="post" action="/logout"><button class="btn small" type="submit">{{t "Sign out"}}</button></form>
 </header>
 <main>
   {{if .Error}}<div class="msg err">{{.Error}}</div>{{end}}
   {{if .Notice}}<div class="msg ok">{{.Notice}}</div>{{end}}
 
   {{if eq .Page "account"}}
-  <div class="head"><h1>Tu cuenta</h1><p class="dim">Servidor <b>{{.Server}}</b></p></div>
+  <div class="head"><h1>{{t "Your account"}}</h1><p class="dim">{{t "Server"}} <b>{{.Server}}</b></p></div>
   <div class="card">
-    <h2>Dispositivos</h2>
+    <h2>{{t "Devices"}}</h2>
     {{if .Devices}}
     <table>
-      <tr><th>Nombre</th><th>Estado</th><th>Última vez</th><th></th></tr>
+      <tr><th>{{t "Name"}}</th><th>{{t "Status"}}</th><th>{{t "Last seen"}}</th><th></th></tr>
       {{range .Devices}}
       <tr>
         <td>{{.Name}}</td>
-        <td>{{if .Online}}<span class="dot on"></span>En línea{{else}}<span class="dot"></span>Desconectado{{end}}</td>
-        <td class="dim">{{if .Online}}ahora{{else}}hace {{since .LastSeen}}{{end}}</td>
-        <td class="act"><form method="post" action="/account"><input type="hidden" name="action" value="device-delete"><input type="hidden" name="id" value="{{.ID}}"><button class="btn small danger" type="submit">Quitar</button></form></td>
+        <td>{{if .Online}}<span class="dot on"></span>{{t "Online"}}{{else}}<span class="dot"></span>{{t "Offline"}}{{end}}</td>
+        <td class="dim">{{if .Online}}{{t "now"}}{{else}}{{ago .LastSeen}}{{end}}</td>
+        <td class="act"><form method="post" action="/account"><input type="hidden" name="action" value="device-delete"><input type="hidden" name="id" value="{{.ID}}"><button class="btn small danger" type="submit">{{t "Remove"}}</button></form></td>
       </tr>
       {{end}}
     </table>
     {{else}}
-    <p class="empty">Todavía no hay dispositivos. Descarga duskshine e inicia sesión con este email.</p>
+    <p class="empty">{{t "No devices yet. Download duskshine and sign in with this email."}}</p>
     {{end}}
   </div>
   <div class="grid2">
     <div class="card">
-      <h2>Descargar</h2>
-      <p class="dim small">Windows (portable), Linux y Android.</p>
-      <a class="btn primary" href="https://github.com/maplehugs/duskshine/releases">Ir a descargas</a>
-      <p class="dim small" style="margin-top:14px">Al abrir la app usa el servidor <b>{{.Server}}</b>.</p>
+      <h2>{{t "Download"}}</h2>
+      <p class="dim small">{{t "Windows (portable), Linux and Android."}}</p>
+      <a class="btn primary" href="/#descargar">{{t "Go to downloads"}}</a>
+      <p class="dim small" style="margin-top:14px">{{t "When you open the app, use this server:"}} <b>{{.Server}}</b></p>
     </div>
     <div class="card">
-      <h2>Cambiar contraseña</h2>
+      <h2>{{t "Change password"}}</h2>
       <form method="post" action="/account">
         <input type="hidden" name="action" value="password">
-        <label>Contraseña actual<input name="current" type="password" autocomplete="current-password" required></label>
-        <label>Nueva contraseña<input name="new" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
-        <label>Repite la nueva<input name="new2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
-        <button class="btn" type="submit">Cambiar</button>
+        <label>{{t "Current password"}}<input name="current" type="password" autocomplete="current-password" required></label>
+        <label>{{t "New password"}}<input name="new" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+        <label>{{t "Repeat the new one"}}<input name="new2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+        <button class="btn" type="submit">{{t "Change"}}</button>
       </form>
     </div>
   </div>
+  {{if not .Admin}}
+  <div class="card">
+    <h2>{{t "Delete account"}}</h2>
+    <p class="dim small">{{t "Signs out all your devices and erases your email, password and device names from this server. This can’t be undone."}}</p>
+    <details class="pw"><summary>{{t "Delete my account"}}</summary>
+      <form method="post" action="/account"><input type="hidden" name="action" value="delete">
+        <input name="current" type="password" autocomplete="current-password" required placeholder="{{t "Password"}}" aria-label="{{t "Password"}}"><button class="btn small danger" type="submit">{{t "Delete forever"}}</button></form>
+    </details>
+  </div>
+  {{end}}
   {{end}}
 
   {{if eq .Page "admin"}}
-  <div class="head"><h1>Administración</h1><p class="dim">Servidor <b>{{.Server}}</b></p></div>
+  <div class="head"><h1>{{t "Admin"}}</h1><p class="dim">{{t "Server"}} <b>{{.Server}}</b></p></div>
   <div class="stats">
-    <div class="stat"><b>{{len .Accounts}}</b><span>cuentas</span></div>
-    <div class="stat"><b>{{.TotalDevices}}</b><span>dispositivos</span></div>
-    <div class="stat"><b>{{.OnlineDevices}}</b><span>en línea ahora</span></div>
+    <div class="stat"><b>{{len .Accounts}}</b><span>{{t "accounts"}}</span></div>
+    <div class="stat"><b>{{.TotalDevices}}</b><span>{{t "devices"}}</span></div>
+    <div class="stat"><b>{{.OnlineDevices}}</b><span>{{t "online now"}}</span></div>
   </div>
 
   <div class="card">
-    <h2>Cuentas</h2>
+    <h2>{{t "Accounts"}}</h2>
     <table>
-      <tr><th>Email</th><th>Dispositivos</th><th>Creada</th><th></th></tr>
+      <tr><th>Email</th><th>{{t "Devices"}}</th><th>{{t "Created"}}</th><th></th></tr>
       {{range .Accounts}}
       <tr>
         <td>{{.Email}}{{if .Admin}}<span class="tag">admin</span>{{end}}</td>
-        <td>{{.Devices}}{{if .Online}} <span class="dim">({{.Online}} en línea)</span>{{end}}</td>
-        <td class="dim">{{if .Created.IsZero}}—{{else}}hace {{since .Created}}{{end}}</td>
+        <td>{{.Devices}}{{if .Online}} <span class="dim">({{.Online}} {{t "online"}})</span>{{end}}</td>
+        <td class="dim">{{ago .Created}}</td>
         <td class="act">
-          <details class="pw"><summary>Cambiar contraseña</summary>
+          <details class="pw"><summary>{{t "Change password"}}</summary>
             <form method="post" action="/admin"><input type="hidden" name="action" value="password"><input type="hidden" name="email" value="{{.Email}}">
-              <input name="password" type="text" minlength="8" maxlength="72" required placeholder="nueva contraseña" autocomplete="off"><button class="btn small" type="submit">Guardar</button></form>
+              <input name="password" type="text" minlength="8" maxlength="72" required placeholder="{{t "New password"}}" autocomplete="off"><button class="btn small" type="submit">{{t "Save"}}</button></form>
           </details>
-          {{if not .Admin}}<form method="post" action="/admin"><input type="hidden" name="action" value="delete"><input type="hidden" name="email" value="{{.Email}}"><button class="btn small danger" type="submit">Borrar</button></form>{{end}}
+          {{if not .Admin}}<form method="post" action="/admin"><input type="hidden" name="action" value="delete"><input type="hidden" name="email" value="{{.Email}}"><button class="btn small danger" type="submit">{{t "Delete"}}</button></form>{{end}}
         </td>
       </tr>
       {{end}}
@@ -393,29 +383,29 @@
 
   <div class="grid2">
     <div class="card">
-      <h2>Registro y captcha</h2>
+      <h2>{{t "Sign-up and captcha"}}</h2>
       <form method="post" action="/admin">
         <input type="hidden" name="action" value="settings">
-        <label class="check"><input type="checkbox" name="signup_open" {{if .SignupOpen}}checked{{end}}> Cualquiera puede crear una cuenta</label>
-        <p class="dim small">Si lo apagas, solo los admins crean cuentas desde aquí.</p>
+        <label class="check"><input type="checkbox" name="signup_open" {{if .SignupOpen}}checked{{end}}> {{t "Anyone can create an account"}}</label>
+        <p class="dim small">{{t "When off, only admins can create accounts, from this page."}}</p>
         <label>Captcha
           <select name="captcha_provider">
-            <option value="" {{if eq .Captcha.Provider ""}}selected{{end}}>Ninguno</option>
+            <option value="" {{if eq .Captcha.Provider ""}}selected{{end}}>{{t "None"}}</option>
             {{range $k, $v := .Providers}}<option value="{{$k}}" {{if eq $.Captcha.Provider $k}}selected{{end}}>{{$v}}</option>{{end}}
           </select></label>
-        <label>Site key (pública)<input name="captcha_site_key" type="text" value="{{.Captcha.SiteKey}}" autocomplete="off" spellcheck="false"></label>
-        <label>Secret key<input name="captcha_secret" type="password" autocomplete="new-password" placeholder="{{if .CaptchaSet}}guardada · vacío = no cambiarla{{end}}"></label>
-        <p class="dim small">Se pide al registrarse y al iniciar sesión en esta página. Las llaves salen del panel de Cloudflare, Google o hCaptcha.</p>
-        <button class="btn primary" type="submit">Guardar</button>
+        <label>{{t "Site key (public)"}}<input name="captcha_site_key" type="text" value="{{.Captcha.SiteKey}}" autocomplete="off" spellcheck="false"></label>
+        <label>Secret key<input name="captcha_secret" type="password" autocomplete="new-password" placeholder="{{if .CaptchaSet}}{{t "saved, leave empty to keep it"}}{{end}}"></label>
+        <p class="dim small">{{t "Asked for when signing up and signing in on this site. Get the keys from the Cloudflare, Google or hCaptcha dashboard."}}</p>
+        <button class="btn primary" type="submit">{{t "Save"}}</button>
       </form>
     </div>
     <div class="card">
-      <h2>Crear cuenta</h2>
+      <h2>{{t "Create account"}}</h2>
       <form method="post" action="/admin">
         <input type="hidden" name="action" value="create">
         <label>Email<input name="email" type="email" required value="{{.Form}}" autocomplete="off"></label>
-        <label>Contraseña<input name="password" type="text" minlength="8" maxlength="72" required autocomplete="off"></label>
-        <button class="btn" type="submit">Crear</button>
+        <label>{{t "Password"}}<input name="password" type="text" minlength="8" maxlength="72" required autocomplete="off"></label>
+        <button class="btn" type="submit">{{t "Create"}}</button>
       </form>
     </div>
   </div>
