@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -65,11 +66,8 @@ func (n *Node) Connect(ctx context.Context, peer Peer, app string, prefs StreamP
 			return ctx.Err()
 		}
 		stage(StagePairing)
-		if err := n.pair(ctx, ml, addr, peer); err != nil {
+		if apps, err = n.pair(ctx, ml, addr, peer); err != nil {
 			return err
-		}
-		if apps, err = quiet(exec.CommandContext(ctx, ml, "list", addr)).Output(); err != nil {
-			return fmt.Errorf("listing apps: %w", err)
 		}
 	}
 	if app == "" {
@@ -111,35 +109,51 @@ func MoonlightAddr(lo string, base uint16) string {
 	return fmt.Sprintf("%s:%d", lo, base)
 }
 
-func (n *Node) pair(ctx context.Context, ml, addr string, peer Peer) error {
+// pair pairs Moonlight with a host and returns the host's app list.
+func (n *Node) pair(ctx context.Context, ml, addr string, peer Peer) ([]byte, error) {
 	pin := fmt.Sprintf("%04d", rand.IntN(10000))
+	name, _ := os.Hostname()
+	return runPair(ctx, ml, addr, pin, func() error { return n.RequestPin(ctx, peer, pin, name) })
+}
+
+// runPair runs `moonlight pair` while enter gives the PIN to the host. When it
+// is done Moonlight waits for someone to press OK in a dialog, so this checks
+// with `moonlight list`, which works once the pairing is saved, and closes it.
+func runPair(ctx context.Context, ml, addr, pin string, enter func() error) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, ml, "pair", addr, "--pin", pin)
 	if err := cmd.Start(); err != nil {
-		return err
+		cancel()
+		return nil, err
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{})
+	go func() { cmd.Wait(); close(done) }()
+	defer func() { cancel(); <-done }()
 
-	name, _ := os.Hostname()
-	var lastErr error
-	for i := 0; i < 30; i++ {
+	err := ErrNoPendingPair
+	for i := 0; i < 30 && errors.Is(err, ErrNoPendingPair); i++ {
 		select {
-		case err := <-done:
-			if err != nil {
-				return fmt.Errorf("pairing failed: %v (last host answer: %v)", err, lastErr)
-			}
-			return nil
+		case <-done:
+			return nil, errors.New("Moonlight closed before pairing finished")
 		case <-time.After(time.Second):
 		}
-		if lastErr = n.RequestPin(ctx, peer, pin, name); lastErr == nil {
-			return <-done
-		} else if !errors.Is(lastErr, ErrNoPendingPair) {
-			cmd.Process.Kill()
-			return lastErr
-		}
+		err = enter()
 	}
-	cmd.Process.Kill()
-	return fmt.Errorf("pairing timed out: %v", lastErr)
+	if err != nil {
+		return nil, fmt.Errorf("pairing failed: %w", err)
+	}
+	var apps []byte
+	for range 10 {
+		if apps, err = quiet(exec.CommandContext(ctx, ml, "list", addr)).Output(); err == nil || ctx.Err() != nil {
+			return apps, err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	var why []byte
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+		why = bytes.TrimSpace(ee.Stderr)
+	}
+	return nil, fmt.Errorf("listing apps: %w %s", err, why)
 }
 
 // StreamPrefs are Moonlight's stream options. Empty/absent fields keep

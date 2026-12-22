@@ -437,7 +437,7 @@ func (s *Sunshine) call(method, path string, body, out any) (int, error) {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	hc := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 15 * time.Second, // POST /api/pin answers once pairing is over; Sunshine gives that 10 s
 		// Sunshine's web UI uses a self-signed cert and we only ever talk to loopback
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 	}

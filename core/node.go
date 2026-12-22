@@ -510,7 +510,7 @@ func (n *Node) Forward(ctx context.Context, peer Peer, base uint16) (string, err
 // RequestPin asks the peer's host agent to enter pin into its Sunshine.
 // It returns ErrNoPendingPair until Moonlight's pair request has reached Sunshine.
 func (n *Node) RequestPin(ctx context.Context, peer Peer, pin, name string) error {
-	hc := n.agent(10 * time.Second)
+	hc := n.agent(20 * time.Second) // longer than the host waits for its Sunshine
 	b, _ := json.Marshal(map[string]string{"pin": pin, "name": name})
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://%s:%d/pair", peer.IP, pairPort), bytes.NewReader(b))
 	resp, err := hc.Do(req)

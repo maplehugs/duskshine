@@ -1,9 +1,14 @@
 package core
 
 import (
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDisplays(t *testing.T) {
@@ -44,5 +49,23 @@ Info: [wlgrab] Selected monitor [Sceptre - HDMI-A-1] for streaming
 	s.prefs.Display = "0" // set by hand
 	if got := s.Active().Display; got != "0" {
 		t.Errorf("display %q, want the configured one", got)
+	}
+}
+
+// Sunshine holds the answer to a PIN until pairing ends, which is slow over a relay.
+func TestPinSlowPairing(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			io.WriteString(w, `{"pairings":[{"id":"0123456789abcdef0123456789abcdef"}]}`)
+			return
+		}
+		time.Sleep(6 * time.Second)
+		io.WriteString(w, `{"status":true}`)
+	}))
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	if err := (&Sunshine{Port: uint16(port - 1)}).Pin("1234", "laptop"); err != nil {
+		t.Fatal(err)
 	}
 }
