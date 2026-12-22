@@ -1,6 +1,6 @@
 const go = () => window.go.main.App;
 const $ = (id) => document.getElementById(id);
-let state = {}, devices = [], connecting = null, timer = null, picked = {}, pickedApp = {};
+let state = {}, devices = [], connecting = null, timer = null, picked = {};
 
 const monitorSVG = '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
 const osName = { windows: "Windows", linux: "Linux", android: "Android", macOS: "macOS", darwin: "macOS", iOS: "iOS" };
@@ -166,7 +166,7 @@ function render() {
     card.className = "pc " + cls;
     card.innerHTML = `<div class="thumb">${monitorSVG}<span class="os"></span></div>
       <div class="body"><div class="pc-name"></div><div class="status"><span class="dot"></span><span class="st"></span></div>
-      <select class="disp" hidden title="Pantalla"></select><select class="disp app" hidden title="App"></select><button class="btn"></button></div>`;
+      <select class="disp" hidden title="Pantalla"></select><button class="btn"></button></div>`;
     card.querySelector(".os").textContent = osName[d.os] || d.os || "?";
     card.querySelector(".pc-name").textContent = d.name;
     card.querySelector(".pc-name").title = d.name;
@@ -181,19 +181,11 @@ function render() {
       sel.value = cur || "";
       sel.onchange = () => (picked[d.name] = sel.value);
     }
-    const appSel = card.querySelector(".app");
-    if (d.hosting && d.apps && d.apps.length > 1) {
-      appSel.hidden = false;
-      appSel.disabled = connecting !== null;
-      for (const a of d.apps) appSel.append(new Option("App: " + a, a));
-      appSel.value = pickedApp[d.name] && d.apps.includes(pickedApp[d.name]) ? pickedApp[d.name] : d.apps[0];
-      appSel.onchange = () => (pickedApp[d.name] = appSel.value);
-    }
     const btn = card.querySelector("button");
     btn.textContent = connecting === d.name ? "Conectando…" : "Conectar";
     btn.className = "btn" + (d.hosting ? " primary" : "");
     btn.disabled = !d.hosting || connecting !== null;
-    btn.onclick = () => connect(d.name, sel.hidden ? "" : sel.value, appSel.hidden ? "" : appSel.value);
+    btn.onclick = () => connect(d.name, sel.hidden ? "" : sel.value, "");
     grid.append(card);
   }
 }

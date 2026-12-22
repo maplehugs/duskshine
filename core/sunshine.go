@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -37,7 +38,7 @@ type Sunshine struct {
 	name  string
 	prefs HostPrefs
 	cmd   *exec.Cmd
-	done  chan error
+	done  chan struct{} // closed when cmd exits
 }
 
 // HostPrefs are the Sunshine settings the app exposes. Empty means Sunshine's
@@ -150,29 +151,58 @@ func (s *Sunshine) writeConf() error {
 
 // start runs the process and waits for its web API; s.mu must be held.
 func (s *Sunshine) start() error {
-	s.cmd = quiet(exec.CommandContext(s.ctx, s.bin, s.conf()))
-	if err := s.cmd.Start(); err != nil {
+	cmd := quiet(exec.CommandContext(s.ctx, s.bin, s.conf()))
+	cmd.Stderr = os.Stderr // crashes print here, not in sunshine.log
+	if err := cmd.Start(); err != nil {
 		return err
 	}
-	s.done = make(chan error, 1)
-	go func(cmd *exec.Cmd, done chan error) { done <- cmd.Wait() }(s.cmd, s.done)
+	done := make(chan struct{})
+	var waitErr error
+	go func() { waitErr = cmd.Wait(); close(done) }()
+	s.cmd, s.done = cmd, done
 	for i := 0; i < 60; i++ { // wait for the web API
 		select {
-		case err := <-s.done:
-			return fmt.Errorf("sunshine exited: %v (see %s)", err, filepath.Join(s.dir, "sunshine.log"))
+		case <-done:
+			return fmt.Errorf("sunshine exited: %v (see %s)", waitErr, filepath.Join(s.dir, "sunshine.log"))
 		case <-time.After(500 * time.Millisecond):
 		}
 		if _, err := s.call("GET", "/api/pin", nil, nil); err == nil {
+			go s.watch(cmd, done)
 			return nil
 		}
 	}
-	s.cmd.Process.Kill()
+	cmd.Process.Kill()
+	<-done
 	return errors.New("sunshine did not come up")
+}
+
+// watch brings Sunshine back if it dies on its own (not via Restart or ctx).
+func (s *Sunshine) watch(cmd *exec.Cmd, done chan struct{}) {
+	<-done
+	for delay := 2 * time.Second; ; delay = min(delay*2, time.Minute) {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		s.mu.Lock()
+		if s.cmd != cmd { // Restart already replaced it
+			s.mu.Unlock()
+			return
+		}
+		log.Printf("sunshine stopped unexpectedly, restarting (log: %s)", filepath.Join(s.dir, "sunshine.log"))
+		err := s.start()
+		s.mu.Unlock()
+		if err == nil {
+			return // the new process has its own watcher
+		}
+		log.Printf("sunshine restart: %v", err)
+	}
 }
 
 // Restart applies new prefs by restarting a Sunshine we run.
 func (s *Sunshine) Restart(prefs HostPrefs) error {
-	if s.cmd == nil {
+	if s.bin == "" {
 		return errors.New("this Sunshine isn't managed by duskshine")
 	}
 	s.mu.Lock()
@@ -181,8 +211,10 @@ func (s *Sunshine) Restart(prefs HostPrefs) error {
 	if err := s.writeConf(); err != nil {
 		return err
 	}
-	s.cmd.Process.Kill()
-	<-s.done
+	old, done := s.cmd, s.done
+	s.cmd = nil // tells the old watcher not to restart it
+	old.Process.Kill()
+	<-done
 	// the ports take a moment to free up
 	for i := 0; i < 20; i++ {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", s.Port))
@@ -228,6 +260,7 @@ func (s *Sunshine) Prefs() HostPrefs {
 var (
 	monLinux = regexp.MustCompile(`Monitor (\d+) is ([^:\s]+)(?:: (.*))?`)
 	monWin   = regexp.MustCompile(`Output Name\s*:\s*(\S+)`)
+	monX11   = regexp.MustCompile(`Detected display: (\S+) \(id: (\d+)\)\S* connected: true`)
 )
 
 // Displays lists the monitors Sunshine found, from its log.
@@ -246,6 +279,8 @@ func (s *Sunshine) Displays() []Display {
 			if m[3] != "" {
 				d.Name = strings.TrimSpace(m[3])
 			}
+		} else if m := monX11.FindStringSubmatch(l); m != nil {
+			d = Display{ID: m[2], Name: m[1]}
 		} else if m := monWin.FindStringSubmatch(l); m != nil {
 			d = Display{ID: m[1], Name: strings.TrimPrefix(m[1], `\\.\`)}
 		} else {

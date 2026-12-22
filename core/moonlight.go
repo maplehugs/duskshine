@@ -125,7 +125,10 @@ var (
 
 // Args turns the prefs into moonlight flags, dropping anything not on the allowlists.
 func (p StreamPrefs) Args() []string {
-	var a []string
+	// Moonlight sees a 127.x address and would pick LAN-sized packets, but the
+	// host is across the internet inside a 1280-MTU tunnel: keep each video
+	// packet in one tunnel packet, as Moonlight itself does for remote hosts.
+	a := []string{"--packet-size", "1024"}
 	if resRe.MatchString(p.Resolution) {
 		a = append(a, "--resolution", p.Resolution)
 	}
