@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>duskshine</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- login -->
+<section id="login" class="screen" hidden>
+  <form id="login-form" class="login-card" autocomplete="on">
+    <div class="brand big"><span class="mark"></span>duskshine</div>
+    <p class="muted">Inicia sesión para ver tus computadoras.</p>
+    <label>Email<input id="l-email" type="email" required autocomplete="username"></label>
+    <label>Contraseña<input id="l-pass" type="password" required autocomplete="current-password"></label>
+    <details id="l-adv">
+      <summary>Servidor</summary>
+      <label class="tight"><input id="l-server" type="text" spellcheck="false"></label>
+    </details>
+    <p id="l-err" class="error" hidden></p>
+    <button id="l-btn" class="btn primary wide" type="submit">Iniciar sesión</button>
+    <p class="muted small center">¿No tienes cuenta? <a href="#" id="l-signup">Crear una</a></p>
+  </form>
+</section>
+
+<!-- main -->
+<section id="main" class="screen" hidden>
+  <nav class="rail">
+    <div class="brand"><span class="mark"></span></div>
+    <button class="nav active" data-page="computers" title="Computadoras">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      <span>Computadoras</span>
+    </button>
+    <button class="nav" data-page="settings" title="Ajustes">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <span>Ajustes</span>
+    </button>
+    <div class="spacer"></div>
+    <div class="avatar" id="avatar" title=""></div>
+  </nav>
+
+  <div class="content">
+    <div id="banner" class="banner" hidden></div>
+
+    <!-- computers -->
+    <div class="page" id="page-computers">
+      <header class="top">
+        <h1>Computadoras</h1>
+        <input id="search" class="search" type="search" placeholder="Buscar">
+        <button class="btn ghost icon" id="refresh" title="Actualizar">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>
+        </button>
+      </header>
+
+      <div class="this-pc">
+        <div class="tp-info">
+          <div class="tp-name" id="tp-name"></div>
+          <div class="tp-sub" id="tp-sub"></div>
+        </div>
+        <label class="switch"><input type="checkbox" id="host-toggle"><span></span></label>
+      </div>
+
+      <div class="grid" id="grid"></div>
+      <div class="empty" id="empty" hidden>
+        <p class="empty-title">Todavía no hay otras computadoras</p>
+        <p class="muted">Instala duskshine en la pc que quieres usar desde lejos, inicia sesión con esta misma cuenta y activa <b>Hosting</b>.</p>
+      </div>
+    </div>
+
+    <!-- settings -->
+    <div class="page" id="page-settings" hidden>
+      <header class="top"><h1>Ajustes</h1></header>
+      <div class="panel">
+        <h2>Cuenta</h2>
+        <div class="row"><span>Email</span><b id="s-email"></b></div>
+        <div class="row"><span>Servidor</span><b id="s-server"></b></div>
+        <div class="row"><span>Esta computadora</span><b id="s-name"></b></div>
+        <div class="row actions">
+          <button class="btn ghost" id="s-portal">Administrar cuenta</button>
+          <button class="btn danger" id="s-logout">Cerrar sesión</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Cliente <span class="muted small">· Moonlight</span></h2>
+        <p class="muted small">Lo que dejes en <b>Moonlight</b> usa lo que ya tengas configurado allá.</p>
+        <div id="stream-opts"></div>
+        <div class="row actions"><button class="btn ghost" id="s-moonlight">Abrir Moonlight (todos sus ajustes)</button></div>
+      </div>
+      <div class="panel">
+        <h2>Hosting <span class="muted small">· Sunshine</span></h2>
+        <div class="row"><span>Permitir conexiones a esta computadora</span><label class="switch"><input type="checkbox" id="s-host"><span></span></label></div>
+        <p class="muted small">Solo las computadoras de tu cuenta pueden conectarse. Se queda activado la próxima vez que abras duskshine. Usa tus apps y tu configuración de Sunshine si ya lo tenías instalado.</p>
+        <div id="host-opts"></div>
+        <p class="error" id="s-hosterr" hidden></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

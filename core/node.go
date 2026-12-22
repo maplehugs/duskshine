@@ -51,7 +51,11 @@ const pairPort = 47900
 type Config struct {
 	Server string `json:"server"`
 	Email  string `json:"email"`
-	Name   string `json:"name"` // this device's name on the account
+	Name   string `json:"name"`           // this device's name on the account
+	Host   bool   `json:"host,omitempty"` // the desktop app hosts on start
+
+	Stream    StreamPrefs `json:"stream,omitempty"`     // Moonlight settings when connecting
+	HostPrefs HostPrefs   `json:"host_prefs,omitempty"` // Sunshine settings when hosting
 }
 
 // Dir is where a device keeps its config, mesh state and managed Sunshine files:
@@ -125,6 +129,8 @@ func Enroll(ctx context.Context, server, email, password string) (string, error)
 type Node struct {
 	ts *tsnet.Server
 	lc *local.Client
+
+	OnDisplay func(id string) // a peer switched the hosted display
 }
 
 // NewNode prepares the mesh node; authKey is only needed the first time.
@@ -199,8 +205,23 @@ func (n *Node) FindPeer(ctx context.Context, name string) (Peer, error) {
 // --- host side ---
 
 // Host exposes the local Sunshine (on 127.0.0.1) to the mesh and serves the
-// pairing endpoint. It returns once everything is listening.
-func (n *Node) Host(ctx context.Context, sun *Sunshine) error {
+// pairing endpoint. It returns once everything is listening, and stops when ctx ends.
+func (n *Node) Host(ctx context.Context, sun *Sunshine) (err error) {
+	var closers []io.Closer
+	defer func() {
+		if err != nil {
+			for _, c := range closers {
+				c.Close()
+			}
+			return
+		}
+		go func() {
+			<-ctx.Done()
+			for _, c := range closers {
+				c.Close()
+			}
+		}()
+	}()
 	ip4, _ := n.ts.TailscaleIPs()
 	tcpPorts, udpPorts := ports(sun.Port)
 	for _, p := range tcpPorts {
@@ -208,6 +229,7 @@ func (n *Node) Host(ctx context.Context, sun *Sunshine) error {
 		if err != nil {
 			return err
 		}
+		closers = append(closers, ln)
 		target := fmt.Sprintf("127.0.0.1:%d", p)
 		go relayTCP(ln, func() (net.Conn, error) { return net.Dial("tcp", target) })
 	}
@@ -216,6 +238,7 @@ func (n *Node) Host(ctx context.Context, sun *Sunshine) error {
 		if err != nil {
 			return err
 		}
+		closers = append(closers, pc)
 		target := fmt.Sprintf("127.0.0.1:%d", p)
 		go relayUDP(pc, func() (net.Conn, error) { return net.Dial("udp", target) })
 	}
@@ -229,15 +252,51 @@ func (n *Node) Host(ctx context.Context, sun *Sunshine) error {
 	if err != nil {
 		return err
 	}
+	closers = append(closers, ln)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"port": sun.Port})
-	})
-	mux.HandleFunc("POST /pair", func(w http.ResponseWriter, r *http.Request) {
-		// the ACL already limits peers to our own devices; check anyway
+	// the ACL already limits peers to our own devices; check anyway
+	mine := func(w http.ResponseWriter, r *http.Request) (string, bool) {
 		who, err := n.lc.WhoIs(r.Context(), r.RemoteAddr)
 		if err != nil || who.Node == nil || who.Node.User != self {
 			http.Error(w, "not your device", http.StatusForbidden)
+			return "", false
+		}
+		return who.Node.ComputedName, true
+	}
+	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(HostInfo{Port: sun.Port, Displays: sun.Displays(), Display: sun.Prefs().Display, Apps: sun.Apps()})
+	})
+	mux.HandleFunc("POST /display", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := mine(w, r); !ok {
+			return
+		}
+		var req struct{ ID string }
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		valid := req.ID == ""
+		for _, d := range sun.Displays() {
+			valid = valid || d.ID == req.ID
+		}
+		if !valid {
+			http.Error(w, "no such display", http.StatusBadRequest)
+			return
+		}
+		if p := sun.Prefs(); p.Display != req.ID {
+			p.Display = req.ID
+			if err := sun.Restart(p); err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			if n.OnDisplay != nil {
+				n.OnDisplay(req.ID)
+			}
+		}
+	})
+	mux.HandleFunc("POST /pair", func(w http.ResponseWriter, r *http.Request) {
+		name, ok := mine(w, r)
+		if !ok {
 			return
 		}
 		var req struct{ Pin, Name string }
@@ -251,7 +310,7 @@ func (n *Node) Host(ctx context.Context, sun *Sunshine) error {
 		case err != nil:
 			http.Error(w, err.Error(), http.StatusBadGateway)
 		default:
-			log.Printf("paired %s (%s)", req.Name, who.Node.ComputedName)
+			log.Printf("paired %s (%s)", req.Name, name)
 		}
 	})
 	go http.Serve(ln, mux)
@@ -268,21 +327,51 @@ func Loopback(ip netip.Addr) netip.Addr {
 	return netip.AddrFrom4(b)
 }
 
-// HostPort asks a peer's host agent which base port its Sunshine uses.
-// It fails if the peer isn't hosting.
-func (n *Node) HostPort(ctx context.Context, peer Peer) (uint16, error) {
+// HostInfo is what a host agent says about itself.
+type HostInfo struct {
+	Port     uint16    `json:"port"` // Sunshine base port
+	Displays []Display `json:"displays,omitempty"`
+	Display  string    `json:"display,omitempty"` // the one being streamed; "" = Sunshine's default
+	Apps     []string  `json:"apps,omitempty"`
+}
+
+// Info asks a peer's host agent about its Sunshine. It fails if the peer isn't hosting.
+func (n *Node) Info(ctx context.Context, peer Peer) (HostInfo, error) {
 	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: n.ts.Dial}}
 	req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://%s:%d/info", peer.IP, pairPort), nil)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%s isn't hosting", peer.Name)
+		return HostInfo{}, fmt.Errorf("%s isn't hosting", peer.Name)
 	}
 	defer resp.Body.Close()
-	var info struct{ Port uint16 }
+	var info HostInfo
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Port == 0 {
-		return 0, fmt.Errorf("%s: bad host info", peer.Name)
+		return HostInfo{}, fmt.Errorf("%s: bad host info", peer.Name)
 	}
-	return info.Port, nil
+	return info, nil
+}
+
+// HostPort asks a peer's host agent which base port its Sunshine uses.
+func (n *Node) HostPort(ctx context.Context, peer Peer) (uint16, error) {
+	info, err := n.Info(ctx, peer)
+	return info.Port, err
+}
+
+// SetDisplay asks a host to stream another monitor (it restarts its Sunshine).
+func (n *Node) SetDisplay(ctx context.Context, peer Peer, id string) error {
+	hc := &http.Client{Timeout: 40 * time.Second, Transport: &http.Transport{DialContext: n.ts.Dial}}
+	b, _ := json.Marshal(map[string]string{"id": id})
+	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://%s:%d/display", peer.IP, pairPort), bytes.NewReader(b))
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("switching display: %s", strings.TrimSpace(string(msg)))
+	}
+	return nil
 }
 
 // Forward makes peer's Sunshine (on base port) reachable on Loopback(peer.IP)

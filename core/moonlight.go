@@ -7,6 +7,9 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,7 +20,7 @@ func moonlight() (string, error) {
 
 // Connect forwards peer to loopback, pairs Moonlight with it if needed (the
 // host agent types the PIN for us) and streams app until Moonlight exits.
-func (n *Node) Connect(ctx context.Context, peer Peer, app string) error {
+func (n *Node) Connect(ctx context.Context, peer Peer, app string, prefs StreamPrefs) error {
 	ml, err := moonlight()
 	if err != nil {
 		return fmt.Errorf("Moonlight not found: %w", err)
@@ -47,7 +50,7 @@ func (n *Node) Connect(ctx context.Context, peer Peer, app string) error {
 		}
 		app, _, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
 	}
-	cmd := exec.CommandContext(ctx, ml, "stream", addr, app)
+	cmd := exec.CommandContext(ctx, ml, append(append([]string{"stream"}, prefs.Args()...), addr, app)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }
@@ -89,4 +92,77 @@ func (n *Node) pair(ctx context.Context, ml, addr string, peer Peer) error {
 	}
 	cmd.Process.Kill()
 	return fmt.Errorf("pairing timed out: %v", lastErr)
+}
+
+// StreamPrefs are Moonlight's stream options. Empty/absent fields keep
+// whatever Moonlight itself is set to.
+type StreamPrefs struct {
+	Resolution  string          `json:"resolution,omitempty"` // WxH
+	FPS         int             `json:"fps,omitempty"`
+	Bitrate     int             `json:"bitrate,omitempty"` // Kbps
+	DisplayMode string          `json:"display_mode,omitempty"`
+	Codec       string          `json:"codec,omitempty"`
+	Decoder     string          `json:"decoder,omitempty"`
+	Audio       string          `json:"audio,omitempty"`
+	SystemKeys  string          `json:"system_keys,omitempty"`
+	Toggles     map[string]bool `json:"toggles,omitempty"` // flag -> on/off
+}
+
+var (
+	streamChoices = map[string][]string{
+		"display-mode":        {"borderless", "fullscreen", "windowed"},
+		"video-codec":         {"auto", "H.264", "HEVC", "AV1"},
+		"video-decoder":       {"auto", "hardware", "software"},
+		"audio-config":        {"stereo", "5.1-surround", "7.1-surround"},
+		"capture-system-keys": {"never", "fullscreen", "always"},
+	}
+	// StreamToggles are Moonlight's on/off options (--x / --no-x).
+	StreamToggles = []string{"vsync", "frame-pacing", "hdr", "yuv444", "performance-overlay", "game-optimization",
+		"audio-on-host", "mute-on-focus-loss", "absolute-mouse", "multi-controller", "keep-awake", "quit-after",
+		"mouse-buttons-swap", "reverse-scroll-direction", "swap-gamepad-buttons", "background-gamepad"}
+	resRe = regexp.MustCompile(`^\d{3,5}x\d{3,5}$`)
+)
+
+// Args turns the prefs into moonlight flags, dropping anything not on the allowlists.
+func (p StreamPrefs) Args() []string {
+	var a []string
+	if resRe.MatchString(p.Resolution) {
+		a = append(a, "--resolution", p.Resolution)
+	}
+	if p.FPS >= 10 && p.FPS <= 500 {
+		a = append(a, "--fps", strconv.Itoa(p.FPS))
+	}
+	if p.Bitrate >= 500 && p.Bitrate <= 500000 {
+		a = append(a, "--bitrate", strconv.Itoa(p.Bitrate))
+	}
+	for flag, v := range map[string]string{"display-mode": p.DisplayMode, "video-codec": p.Codec,
+		"video-decoder": p.Decoder, "audio-config": p.Audio, "capture-system-keys": p.SystemKeys} {
+		if slices.Contains(streamChoices[flag], v) {
+			a = append(a, "--"+flag, v)
+		}
+	}
+	for _, t := range StreamToggles {
+		if on, ok := p.Toggles[t]; ok {
+			if on {
+				a = append(a, "--"+t)
+			} else {
+				a = append(a, "--no-"+t)
+			}
+		}
+	}
+	return a
+}
+
+// OpenMoonlight starts Moonlight's own window (its full settings live there).
+func OpenMoonlight() error {
+	ml, err := moonlight()
+	if err != nil {
+		return fmt.Errorf("Moonlight not found: %w", err)
+	}
+	cmd := exec.Command(ml)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }

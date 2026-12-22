@@ -21,6 +21,7 @@ services:
       HEADSCALE_URL: http://headscale:8080
       HEADSCALE_API_KEY: ${HEADSCALE_API_KEY:?run ./setup.sh first}
       TRUST_PROXY: ${TRUST_PROXY:-0}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
     volumes:
       - server-data:/data
     ports:

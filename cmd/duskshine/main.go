@@ -55,7 +55,11 @@ func main() {
 			log.Fatalf(usage, dir)
 		}
 		server, email := strings.TrimRight(fs.Arg(0), "/"), fs.Arg(1)
-		key, err := core.Enroll(ctx, server, email, password())
+		// an admin can hand out a pre-auth key instead of a password
+		key, err := os.Getenv("DUSKSHINE_AUTHKEY"), error(nil)
+		if key == "" {
+			key, err = core.Enroll(ctx, server, email, password())
+		}
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -104,8 +108,12 @@ func main() {
 		var sun *core.Sunshine
 		if u, p, ok := strings.Cut(*ext, ":"); ok {
 			sun = &core.Sunshine{User: u, Pass: p, Port: core.DefaultPort}
-		} else if sun, err = core.StartSunshine(ctx, dir, cfg.Name); err != nil {
+		} else if sun, err = core.StartSunshine(ctx, dir, cfg.Name, cfg.HostPrefs); err != nil {
 			log.Fatal(err)
+		}
+		n.OnDisplay = func(id string) { // remember the monitor a client picked
+			cfg.HostPrefs.Display = id
+			core.SaveConfig(dir, cfg)
 		}
 		if err := n.Host(ctx, sun); err != nil {
 			log.Fatal(err)
@@ -124,7 +132,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := n.Connect(ctx, peer, app); err != nil {
+		if err := n.Connect(ctx, peer, app, cfg.Stream); err != nil {
 			log.Fatal(err)
 		}
 	case "forward":
@@ -235,7 +243,7 @@ func interactive(ctx context.Context, dir string) error {
 			continue
 		}
 		fmt.Printf("connecting to %s...\n", peers[i-1].Name)
-		if err := n.Connect(ctx, peers[i-1], ""); err != nil {
+		if err := n.Connect(ctx, peers[i-1], "", cfg.Stream); err != nil {
 			fmt.Println("error:", err)
 		}
 	}

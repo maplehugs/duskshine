@@ -7,8 +7,8 @@ password, your machines show up in a list, and you click one to start
 streaming. There are no ports to forward, no PINs to type and no
 Sunshine web panel to deal with.
 
-> **Status: early alpha.** Linux host and client and the Android client
-> work. Windows is a portable client test build. Expect rough edges.
+> **Status: early alpha.** The desktop app (Windows portable, Linux), the
+> CLI and the Android client work. Expect rough edges.
 
 ## How it works
 
@@ -35,27 +35,26 @@ stream keeps working even if the server goes down.
 
 ## Use it
 
-Linux (needs `sunshine` to host and `moonlight` to connect):
+1. Create an account on the server's web page (the public server is
+   https://ds.5maple.com).
+2. Open the **duskshine** app and sign in. On the computer you want to
+   reach, turn on **Hosting** (it needs [Sunshine](https://github.com/LizardByte/Sunshine)
+   installed; it reuses your Sunshine apps and settings).
+3. On another computer or your phone, pick that computer and press
+   **Connect**. If it has several monitors or apps, choose one on its card.
 
-Create an account on the server's web page (for the public server, open
-https://ds.5maple.com). Then:
+Settings has Moonlight's stream options (resolution, fps, bitrate, codec,
+HDR...) and Sunshine's host options (monitor, encoder, capture). Anything
+left on "Moonlight" keeps what Moonlight itself is set to.
 
-```sh
-duskshine login https://ds.5maple.com you@example.com   # once per device
-duskshine host                  # on the machine you want to reach
-duskshine connect <device>      # from another machine
-duskshine                       # no arguments: guided login + device picker
-```
-
-Windows: unzip the portable build and double-click `duskshine.exe`.
-Moonlight portable is bundled.
-
-Android: install the APK from
+Downloads: [releases](https://github.com/maplehugs/duskshine/releases).
+Windows is portable with Moonlight bundled. Android is
 [duskshine-android](https://github.com/maplehugs/duskshine-android), a
-Moonlight fork with duskshine built in.
+Moonlight fork. On Linux the app needs WebKitGTK 4.1, plus `moonlight`
+to connect.
 
-`https://ds.5maple.com` is a free public server. To run your own, see
-below.
+There's also a CLI (`duskshine-cli login | host | list | connect | logout`)
+for headless hosts.
 
 ## Self-host the server
 
@@ -64,8 +63,14 @@ cd deploy
 ./setup.sh                                  # starts headscale, creates an API key in .env
 echo PUBLIC_URL=https://ds.example.com >> .env
 echo TRUST_PROXY=1 >> .env
+echo ADMIN_EMAILS=you@example.com >> .env    # these accounts get the admin page
 docker compose up -d
 ```
+
+The server's address shows a landing page with sign-up and login. Admins
+get **/admin**: accounts and devices, create or delete accounts, reset
+passwords, close public sign-up, and add a captcha (Cloudflare Turnstile,
+Google reCAPTCHA v2 or hCaptcha: paste the site key and secret).
 
 Put HTTPS in front of `127.0.0.1:8000`, for example with Caddy:
 `ds.example.com { reverse_proxy 127.0.0.1:8000 }`. Also open
@@ -79,16 +84,18 @@ For local development without HTTPS, use
 ## Build
 
 ```sh
-go build ./cmd/duskshine ./cmd/duskshine-server
-GOOS=windows CGO_ENABLED=0 go build ./cmd/duskshine
+go build ./cmd/duskshine ./cmd/duskshine-server                     # CLI + server
+go build -tags desktop,production,webkit2_41 ./cmd/duskshine-app      # desktop app (Linux)
+GOOS=windows CGO_ENABLED=0 go build -tags desktop,production \
+  -ldflags -H=windowsgui ./cmd/duskshine-app                          # desktop app (Windows)
 gomobile bind -target android/arm64,android/amd64 -androidapi 24 \
   -javapkg com.maplehugs.duskshine -o duskshine.aar ./mobile   # for the Android app
 ```
 
 ## Not done yet
 
-- A desktop GUI. The client is a CLI plus a guided terminal menu.
-- Windows hosting (bundled Sunshine), installers and code signing.
+- Switching monitor mid-stream from an in-stream overlay (today you pick it before connecting).
+- Bundled Sunshine and installers; code signing.
 - Email verification and password reset.
 - Sharing a machine with another account.
 

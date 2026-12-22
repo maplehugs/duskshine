@@ -10,12 +10,10 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"log"
 	"net"
 	"net/http"
@@ -32,8 +30,9 @@ import (
 )
 
 type user struct {
-	Hash []byte `json:"hash"`
-	HSID string `json:"hs_id"` // headscale user id
+	Hash    []byte    `json:"hash"`
+	HSID    string    `json:"hs_id"` // headscale user id
+	Created time.Time `json:"created,omitempty"`
 }
 
 type server struct {
@@ -46,6 +45,11 @@ type server struct {
 	users map[string]user
 
 	lim limiter
+
+	settings settings // guarded by mu
+	setPath  string
+	admins   map[string]bool
+	sessions sessions
 }
 
 func main() {
@@ -64,6 +68,20 @@ func main() {
 	if s.hsKey == "" {
 		log.Fatal("HEADSCALE_API_KEY is required (headscale apikeys create)")
 	}
+	s.setPath = filepath.Join(filepath.Dir(s.dbPath), "settings.json")
+	s.settings = settings{SignupOpen: true}
+	if b, err := os.ReadFile(s.setPath); err == nil {
+		if err := json.Unmarshal(b, &s.settings); err != nil {
+			log.Fatal(err)
+		}
+	}
+	s.admins = map[string]bool{}
+	for _, e := range strings.Split(os.Getenv("ADMIN_EMAILS"), ",") {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			s.admins[e] = true
+		}
+	}
+	s.sessions.m = map[string]session{}
 	if b, err := os.ReadFile(s.dbPath); err == nil {
 		if err := json.Unmarshal(b, &s.users); err != nil {
 			log.Fatal(err)
@@ -78,8 +96,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /ds/enroll", s.enroll)
-	mux.HandleFunc("GET /{$}", s.portal)
-	mux.HandleFunc("POST /{$}", s.portal)
+	s.portalRoutes(mux)
 	mux.HandleFunc("GET /ds/health", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.Handle("/api/", http.NotFoundHandler()) // headscale's admin API stays internal
 	mux.Handle("/", proxy)
@@ -116,10 +133,12 @@ func (s *server) createAccount(email, password, ip string) (int, string) {
 	if _, exists := s.users[email]; exists {
 		return http.StatusConflict, "ese email ya tiene una cuenta"
 	}
-	if !s.lim.ok("create:"+ip, 5, time.Hour) {
-		return http.StatusTooManyRequests, "demasiadas cuentas nuevas desde esta conexión, intenta más tarde"
+	if ip != "" { // admins create accounts without the sign-up limit
+		if !s.lim.ok("create:"+ip, 5, time.Hour) {
+			return http.StatusTooManyRequests, "demasiadas cuentas nuevas desde esta conexión, intenta más tarde"
+		}
+		s.lim.hit("create:" + ip)
 	}
-	s.lim.hit("create:" + ip)
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return http.StatusInternalServerError, "algo falló"
@@ -129,7 +148,7 @@ func (s *server) createAccount(email, password, ip string) (int, string) {
 		log.Printf("create user: %v", err)
 		return http.StatusBadGateway, "algo falló, intenta de nuevo"
 	}
-	s.users[email] = user{Hash: hash, HSID: id}
+	s.users[email] = user{Hash: hash, HSID: id, Created: time.Now().UTC()}
 	if err := s.save(); err != nil {
 		log.Printf("save: %v", err)
 		return http.StatusInternalServerError, "no se pudo guardar la cuenta"
@@ -179,63 +198,23 @@ func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"auth_key": key})
 }
 
-// --- web portal: account sign-up ---
-
-//go:embed portal.html
-var portalHTML string
-
-var portalTmpl = template.Must(template.New("portal").Parse(portalHTML))
-
-type portalPage struct {
-	Server, Email, Error string
-	Done                 bool
-}
-
-func (s *server) portal(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
-	page := portalPage{Server: publicURL(r)}
-	if r.Method == http.MethodPost {
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
-		page.Email = r.PostFormValue("email")
-		pass := r.PostFormValue("password")
-		switch {
-		case pass != r.PostFormValue("password2"):
-			page.Error = "las contraseñas no coinciden"
-		default:
-			code, msg := s.createAccount(page.Email, pass, s.clientIP(r))
-			page.Done, page.Error = code == http.StatusOK, msg
-			if !page.Done {
-				w.WriteHeader(code)
-			}
-		}
-	}
-	portalTmpl.Execute(w, page)
-}
-
-func publicURL(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host
-}
-
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("duskshine-dummy"), bcrypt.DefaultCost)
 
-func (s *server) save() error {
-	b, err := json.MarshalIndent(s.users, "", "  ")
+func (s *server) save() error { return writeJSONFile(s.dbPath, s.users) }
+
+func writeJSONFile(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := s.dbPath + ".tmp"
-	if err := os.MkdirAll(filepath.Dir(s.dbPath), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.dbPath)
+	return os.Rename(tmp, path)
 }
 
 // --- headscale REST API ---

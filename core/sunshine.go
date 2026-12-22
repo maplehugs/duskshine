@@ -14,8 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,14 +28,59 @@ var ErrNoPendingPair = errors.New("no pairing request waiting yet")
 type Sunshine struct {
 	User, Pass string
 	Port       uint16 // base (HTTP) port
-	cmd        *exec.Cmd
+
+	// set for a Sunshine we run ourselves
+	mu    sync.Mutex
+	ctx   context.Context
+	bin   string
+	dir   string
+	name  string
+	prefs HostPrefs
+	cmd   *exec.Cmd
+	done  chan error
+}
+
+// HostPrefs are the Sunshine settings the app exposes. Empty means Sunshine's
+// own default, or the value from the user's regular sunshine.conf.
+type HostPrefs struct {
+	Display string `json:"display,omitempty"` // output_name
+	Encoder string `json:"encoder,omitempty"` // nvenc, vaapi, quicksync, amdvce, software
+	Capture string `json:"capture,omitempty"` // kms, wlr, x11, nvfbc, portal / ddx, wgc
+}
+
+// Display is a monitor the host can stream.
+type Display struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// managedKeys are the settings duskshine always decides itself.
+var managedKeys = map[string]bool{
+	"sunshine_name": true, "bind_address": true, "port": true, "origin_web_ui_allowed": true, "upnp": true,
+	"system_tray": true, "file_state": true, "credentials_file": true, "pkey": true, "cert": true, "log_path": true,
+	"csrf_allowed_origins": true, "output_name": true, "encoder": true, "capture": true,
+}
+
+// userSunshineConf is where a regular Sunshine install keeps its settings.
+func userSunshineConf() string {
+	if runtime.GOOS == "windows" {
+		return `C:\Program Files\Sunshine\config\sunshine.conf`
+	}
+	d, _ := os.UserConfigDir()
+	return filepath.Join(d, "sunshine", "sunshine.conf")
 }
 
 // StartSunshine runs a Sunshine owned by duskshine: its own state, pairings and
 // credentials under dir, bound to 127.0.0.1 so it is only reachable through the mesh.
-func StartSunshine(ctx context.Context, dir, name string) (*Sunshine, error) {
-	if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", ManagedPort)); err != nil {
-		return nil, fmt.Errorf("port %d is busy: is duskshine already hosting?", ManagedPort)
+// Settings from the user's regular sunshine.conf carry over (encoder tweaks,
+// bitrate caps...), and apps are shared with it.
+func StartSunshine(ctx context.Context, dir, name string, prefs HostPrefs) (*Sunshine, error) {
+	port := uint16(ManagedPort)
+	if p, err := strconv.ParseUint(os.Getenv("DUSKSHINE_PORT"), 10, 16); err == nil && p > 1024 {
+		port = uint16(p) // a second host on one machine, mostly for testing
+	}
+	if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err != nil {
+		return nil, fmt.Errorf("port %d is busy: is duskshine already hosting?", port)
 	} else {
 		ln.Close()
 	}
@@ -40,64 +88,175 @@ func StartSunshine(ctx context.Context, dir, name string) (*Sunshine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Sunshine not found: %w", err)
 	}
-	sd := filepath.Join(dir, "sunshine")
-	if err := os.MkdirAll(sd, 0o700); err != nil {
+	s := &Sunshine{User: "duskshine", Port: port, ctx: ctx, bin: bin, dir: filepath.Join(dir, "sunshine"), name: name, prefs: prefs}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, err
 	}
-	conf := filepath.Join(sd, "sunshine.conf")
-	err = os.WriteFile(conf, []byte(strings.Join([]string{
-		"# written by duskshine on every start",
-		"sunshine_name = " + name,
-		"bind_address = 127.0.0.1",
-		fmt.Sprintf("port = %d", ManagedPort),
-		"origin_web_ui_allowed = pc",
-		"upnp = disabled",
-		"system_tray = disabled",
-		"file_state = " + filepath.Join(sd, "state.json"),
-		"credentials_file = " + filepath.Join(sd, "credentials.json"),
-		"pkey = " + filepath.Join(sd, "pkey.pem"),
-		"cert = " + filepath.Join(sd, "cert.pem"),
-		"log_path = " + filepath.Join(sd, "sunshine.log"),
-		"",
-	}, "\n")), 0o600)
-	if err != nil {
+	if err := s.writeConf(); err != nil {
 		return nil, err
 	}
-
-	s := &Sunshine{User: "duskshine", Port: ManagedPort}
-	passFile := filepath.Join(sd, "webui-pass")
+	passFile := filepath.Join(s.dir, "webui-pass")
 	if b, err := os.ReadFile(passFile); err == nil {
 		s.Pass = string(b)
 	} else {
 		r := make([]byte, 16)
 		rand.Read(r)
 		s.Pass = hex.EncodeToString(r)
-		if out, err := exec.Command(bin, conf, "--creds", s.User, s.Pass).CombinedOutput(); err != nil {
+		if out, err := quiet(exec.Command(bin, s.conf(), "--creds", s.User, s.Pass)).CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("sunshine --creds: %v\n%s", err, out)
 		}
 		if err := os.WriteFile(passFile, []byte(s.Pass), 0o600); err != nil {
 			return nil, err
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s, s.start()
+}
 
-	s.cmd = exec.CommandContext(ctx, bin, conf)
-	if err := s.cmd.Start(); err != nil {
-		return nil, err
+func (s *Sunshine) conf() string { return filepath.Join(s.dir, "sunshine.conf") }
+
+func (s *Sunshine) writeConf() error {
+	var lines []string
+	if b, err := os.ReadFile(userSunshineConf()); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			k, _, ok := strings.Cut(l, "=")
+			if ok && !managedKeys[strings.TrimSpace(k)] && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+				lines = append(lines, strings.TrimSpace(l))
+			}
+		}
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- s.cmd.Wait() }()
+	sd := s.dir
+	lines = append(lines,
+		"sunshine_name = "+s.name,
+		"bind_address = 127.0.0.1",
+		fmt.Sprintf("port = %d", s.Port),
+		"origin_web_ui_allowed = pc",
+		"upnp = disabled",
+		"system_tray = disabled",
+		"file_state = "+filepath.Join(sd, "state.json"),
+		"credentials_file = "+filepath.Join(sd, "credentials.json"),
+		"pkey = "+filepath.Join(sd, "pkey.pem"),
+		"cert = "+filepath.Join(sd, "cert.pem"),
+		"log_path = "+filepath.Join(sd, "sunshine.log"),
+	)
+	for k, v := range map[string]string{"output_name": s.prefs.Display, "encoder": s.prefs.Encoder, "capture": s.prefs.Capture} {
+		if v = strings.TrimSpace(v); v != "" && !strings.ContainsAny(v, "\r\n") {
+			lines = append(lines, k+" = "+v)
+		}
+	}
+	return os.WriteFile(s.conf(), []byte("# written by duskshine on every start\n"+strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
+// start runs the process and waits for its web API; s.mu must be held.
+func (s *Sunshine) start() error {
+	s.cmd = quiet(exec.CommandContext(s.ctx, s.bin, s.conf()))
+	if err := s.cmd.Start(); err != nil {
+		return err
+	}
+	s.done = make(chan error, 1)
+	go func(cmd *exec.Cmd, done chan error) { done <- cmd.Wait() }(s.cmd, s.done)
 	for i := 0; i < 60; i++ { // wait for the web API
 		select {
-		case err := <-exited:
-			return nil, fmt.Errorf("sunshine exited: %v (see %s)", err, filepath.Join(sd, "sunshine.log"))
+		case err := <-s.done:
+			return fmt.Errorf("sunshine exited: %v (see %s)", err, filepath.Join(s.dir, "sunshine.log"))
 		case <-time.After(500 * time.Millisecond):
 		}
 		if _, err := s.call("GET", "/api/pin", nil, nil); err == nil {
-			return s, nil
+			return nil
 		}
 	}
 	s.cmd.Process.Kill()
-	return nil, errors.New("sunshine did not come up")
+	return errors.New("sunshine did not come up")
+}
+
+// Restart applies new prefs by restarting a Sunshine we run.
+func (s *Sunshine) Restart(prefs HostPrefs) error {
+	if s.cmd == nil {
+		return errors.New("this Sunshine isn't managed by duskshine")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prefs = prefs
+	if err := s.writeConf(); err != nil {
+		return err
+	}
+	s.cmd.Process.Kill()
+	<-s.done
+	// the ports take a moment to free up
+	for i := 0; i < 20; i++ {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", s.Port))
+		if err == nil {
+			ln.Close()
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return s.start()
+}
+
+// Apps lists the names of the apps Sunshine offers (Desktop, Steam Big Picture...).
+func (s *Sunshine) Apps() []string {
+	var out struct{ Apps []struct{ Name string } }
+	if code, err := s.call("GET", "/api/apps", nil, &out); err != nil || code != 200 {
+		return nil
+	}
+	names := make([]string, 0, len(out.Apps))
+	for _, a := range out.Apps {
+		names = append(names, a.Name)
+	}
+	return names
+}
+
+// PanelURL is Sunshine's own web UI, for the settings duskshine doesn't show.
+func (s *Sunshine) PanelURL() string { return fmt.Sprintf("https://127.0.0.1:%d", s.Port+1) }
+
+// DisplaysOrNil is Displays that tolerates a nil Sunshine.
+func (s *Sunshine) DisplaysOrNil() []Display {
+	if s == nil {
+		return nil
+	}
+	return s.Displays()
+}
+
+func (s *Sunshine) Prefs() HostPrefs {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.prefs
+}
+
+var (
+	monLinux = regexp.MustCompile(`Monitor (\d+) is ([^:\s]+)(?:: (.*))?`)
+	monWin   = regexp.MustCompile(`Output Name\s*:\s*(\S+)`)
+)
+
+// Displays lists the monitors Sunshine found, from its log.
+// ponytail: scrapes the log Sunshine writes at start; switch to an API if Sunshine grows one
+func (s *Sunshine) Displays() []Display {
+	if s.dir == "" {
+		return nil
+	}
+	b, _ := os.ReadFile(filepath.Join(s.dir, "sunshine.log"))
+	var out []Display
+	seen := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		var d Display
+		if m := monLinux.FindStringSubmatch(l); m != nil {
+			d = Display{ID: m[1], Name: m[2]}
+			if m[3] != "" {
+				d.Name = strings.TrimSpace(m[3])
+			}
+		} else if m := monWin.FindStringSubmatch(l); m != nil {
+			d = Display{ID: m[1], Name: strings.TrimPrefix(m[1], `\\.\`)}
+		} else {
+			continue
+		}
+		if !seen[d.ID] {
+			seen[d.ID] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // Pin enters pin for the pairing request Moonlight just made.
