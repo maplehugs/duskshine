@@ -175,6 +175,54 @@ async function refresh() {
   render();
 }
 
+// signal bars from round-trip time, like a phone's
+function level(p) { return !p ? 0 : p.ms < 30 ? 4 : p.ms < 60 ? 3 : p.ms < 120 ? 2 : 1; }
+function pathText(p) {
+  if (!p) return "Sin respuesta";
+  return Math.round(p.ms) + " ms · " + (p.direct ? "Directa" : "Por relay" + (p.relay ? " (" + p.relay + ")" : ""));
+}
+function signal(p) {
+  const s = document.createElement("span");
+  s.className = "net";
+  s.title = pathText(p);
+  s.innerHTML = `<span class="sig l${level(p)}"><i></i><i></i><i></i><i></i></span>`;
+  if (p) s.append(Math.round(p.ms) + " ms");
+  return s;
+}
+
+// one floating menu shared by the cards and the avatar
+function openMenu(anchor, items, side) {
+  const m = $("menu");
+  m.innerHTML = "";
+  for (const it of items) {
+    if (it.sep) { m.append(Object.assign(document.createElement("hr"))); continue; }
+    if (it.header) { const h = document.createElement("div"); h.className = "mh"; h.textContent = it.header; m.append(h); continue; }
+    const b = document.createElement("button");
+    b.className = "mi" + (it.danger ? " danger" : "") + (it.checked ? " checked" : "");
+    b.textContent = it.label;
+    b.disabled = !!it.disabled;
+    b.onclick = (e) => { e.stopPropagation(); closeMenu(); it.onclick && it.onclick(); };
+    m.append(b);
+  }
+  m.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  if (side === "right") { // beside the avatar, bottom-aligned
+    m.style.left = r.right + 10 + "px";
+    m.style.top = Math.max(8, r.bottom - h) + "px";
+    return;
+  }
+  m.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + "px";
+  m.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
+}
+function closeMenu() { $("menu").hidden = true; }
+document.addEventListener("click", closeMenu);
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeMenu());
+
+function displayOf(d) {
+  if (!(d.hosting && d.displays && d.displays.length > 1)) return "";
+  return picked[d.name] ?? d.display ?? "";
+}
+
 function render() {
   const q = $("search").value.trim().toLowerCase();
   const list = devices.filter((d) => d.name.toLowerCase().includes(q));
@@ -182,33 +230,70 @@ function render() {
   grid.innerHTML = "";
   $("empty").hidden = devices.length > 0;
   for (const d of list) {
+    const busy = connecting === d.name;
     const cls = d.hosting ? "ready" : d.online ? "idle" : "off";
-    const status = d.hosting ? "Lista para conectar" : d.online ? "Encendida, sin hosting" : "Desconectada";
+    const status = busy ? "En sesión" : d.hosting ? "Lista para conectar" : d.online ? "Encendida, sin hosting" : "Desconectada";
     const card = document.createElement("div");
-    card.className = "pc " + cls;
-    card.innerHTML = `<div class="thumb">${monitorSVG}<span class="os"></span></div>
-      <div class="body"><div class="pc-name"></div><div class="status"><span class="dot"></span><span class="st"></span></div>
-      <select class="disp" hidden title="Pantalla"></select><button class="btn"></button></div>`;
+    card.className = "pc " + cls + (busy ? " busy" : "");
+    card.innerHTML = `<div class="thumb">${monitorSVG}<span class="os"></span>
+        <div class="over"><button class="btn primary go"></button></div></div>
+      <div class="body"><div class="head"><div class="pc-name"></div><button class="more" title="Más opciones">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div>
+        <div class="status"><span class="dot"></span><span class="st"></span></div><div class="disp-line" hidden></div></div>`;
     card.querySelector(".os").textContent = osName[d.os] || d.os || "?";
-    card.querySelector(".pc-name").textContent = d.name;
-    card.querySelector(".pc-name").title = d.name;
-    card.querySelector(".st").textContent = connecting === d.name ? "En sesión" : status;
-    const sel = card.querySelector(".disp");
+    if (d.online) card.querySelector(".thumb").append(signal(d.path));
+    card.querySelector(".pc-name").textContent = card.querySelector(".pc-name").title = d.name;
+    card.querySelector(".st").textContent = status;
+    const disp = displayOf(d);
     if (d.hosting && d.displays && d.displays.length > 1) {
-      sel.hidden = false;
-      sel.disabled = connecting !== null;
-      const cur = picked[d.name] ?? d.display;
-      sel.append(new Option("Pantalla: predeterminada", ""));
-      for (const m of d.displays) sel.append(new Option("Pantalla: " + m.name, m.id, false, m.id === cur));
-      sel.value = cur || "";
-      sel.onchange = () => (picked[d.name] = sel.value);
+      const l = card.querySelector(".disp-line");
+      const m = d.displays.find((x) => x.id === disp);
+      l.textContent = "Pantalla: " + (m ? m.name : "predeterminada");
+      l.hidden = false;
     }
-    const btn = card.querySelector("button");
-    btn.textContent = connecting === d.name ? "Conectando…" : "Conectar";
-    btn.className = "btn" + (d.hosting ? " primary" : "");
-    btn.disabled = !d.hosting || connecting !== null;
-    btn.onclick = () => connect(d.name, sel.hidden ? "" : sel.value, "");
+    const cb = card.querySelector(".go");
+    cb.textContent = busy ? "Conectando…" : "Conectar";
+    cb.disabled = !d.hosting || connecting !== null;
+    cb.onclick = (e) => { e.stopPropagation(); connect(d.name, displayOf(d), ""); };
+    card.ondblclick = () => d.hosting && connecting === null && connect(d.name, displayOf(d), "");
+    card.querySelector(".more").onclick = (e) => { e.stopPropagation(); openMenu(e.currentTarget, cardMenu(d)); };
     grid.append(card);
+  }
+  renderNet();
+}
+
+function cardMenu(d) {
+  const items = [{ label: "Conectar", disabled: !d.hosting || connecting !== null, onclick: () => connect(d.name, displayOf(d), "") }];
+  if (d.hosting && d.displays && d.displays.length > 1) {
+    items.push({ sep: true }, { header: "Pantalla" });
+    const cur = displayOf(d);
+    items.push({ label: "Predeterminada", checked: cur === "", onclick: () => { picked[d.name] = ""; render(); } });
+    for (const m of d.displays) items.push({ label: m.name, checked: cur === m.id, onclick: () => { picked[d.name] = m.id; render(); } });
+  }
+  items.push({ sep: true }, { header: d.online ? pathText(d.path) : "Desconectada" },
+    { label: "Copiar nombre", onclick: () => window.runtime.ClipboardSetText(d.name).then(() => toast("Copiado")) },
+    { label: "Quitar de la cuenta…", danger: true, onclick: () => window.runtime.BrowserOpenURL(state.server + "/account") });
+  return items;
+}
+
+async function renderNet() {
+  if ($("tab-network").hidden || $("page-settings").hidden) return;
+  try {
+    const n = await go().Network();
+    $("n-ip").textContent = n.ip || "—";
+    $("n-relay").textContent = n.relay || "—";
+  } catch (e) { $("n-ip").textContent = errText(e); }
+  $("n-server").textContent = state.server;
+  const box = $("n-peers"); box.innerHTML = "";
+  if (!devices.length) box.innerHTML = '<div class="row"><div class="lbl"><small>Todavía no hay otras computadoras.</small></div></div>';
+  for (const d of devices) {
+    const r = document.createElement("div"); r.className = "row";
+    const l = document.createElement("div"); l.className = "lbl";
+    const n = document.createElement("span"); n.textContent = d.name;
+    const sm = document.createElement("small"); sm.textContent = d.online ? pathText(d.path) : "Desconectada";
+    l.append(n, sm);
+    r.append(l, d.online ? signal(d.path) : document.createElement("span"));
+    box.append(r);
   }
 }
 
@@ -248,7 +333,17 @@ $("refresh").onclick = refresh;
 document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
   document.querySelectorAll(".tab").forEach((u) => u.classList.toggle("active", u === t));
   document.querySelectorAll(".tabpane").forEach((p) => (p.hidden = p.id !== "tab-" + t.dataset.tab));
+  renderNet();
 }));
+$("avatar").onclick = (e) => {
+  e.stopPropagation();
+  openMenu(e.currentTarget, [
+    { header: state.email }, { header: state.name + " · " + (state.hosting ? "hosting activado" : "sin hosting") }, { sep: true },
+    { label: "Ajustes", onclick: () => document.querySelector('[data-page="settings"]').click() },
+    { label: "Administrar cuenta", onclick: () => window.runtime.BrowserOpenURL(state.server + "/account") },
+    { sep: true }, { label: "Cerrar sesión", danger: true, onclick: () => $("s-logout").click() },
+  ], "right");
+};
 $("s-openlog").onclick = () => window.runtime.BrowserOpenURL("file:///" + state.logPath.replace(/\\/g, "/").replace(/^\//, ""));
 document.querySelectorAll("[data-url]").forEach((b) => (b.onclick = () => window.runtime.BrowserOpenURL(b.dataset.url)));
 $("s-moonlight").onclick = () => go().OpenMoonlight().catch((e) => toast(errText(e), true));
@@ -256,6 +351,7 @@ $("search").oninput = render;
 document.querySelectorAll(".nav").forEach((n) => (n.onclick = () => {
   document.querySelectorAll(".nav").forEach((m) => m.classList.toggle("active", m === n));
   document.querySelectorAll(".page").forEach((p) => (p.hidden = p.id !== "page-" + n.dataset.page));
+  renderNet();
 }));
 
 window.runtime.EventsOn("changed", load);

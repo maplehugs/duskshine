@@ -37,7 +37,7 @@
       <span>Ajustes</span>
     </button>
     <div class="spacer"></div>
-    <div class="avatar" id="avatar" title=""></div>
+    <button class="avatar" id="avatar" title=""></button>
   </nav>
 
   <div class="content">
@@ -75,6 +75,7 @@
         <button class="tab active" data-tab="account">Cuenta</button>
         <button class="tab" data-tab="client">Cliente</button>
         <button class="tab" data-tab="host">Host</button>
+        <button class="tab" data-tab="network">Red</button>
         <button class="tab" data-tab="about">Acerca de</button>
       </nav>
 
@@ -111,6 +112,20 @@
         <p class="muted small intro">Usa tus apps y tu configuración de Sunshine si ya lo tenías instalado.</p>
       </div>
 
+      <div class="tabpane" id="tab-network" hidden>
+        <p class="muted small intro">Tus computadoras se conectan directo entre ellas, cifrado con WireGuard. Si una red bloquea la conexión directa, el tráfico pasa cifrado por el relay del servidor.</p>
+        <div class="group">
+          <h3>Esta computadora</h3>
+          <div class="row"><div class="lbl"><span>Dirección en tu red</span><small>Solo la ven tus computadoras.</small></div><b id="n-ip"></b></div>
+          <div class="row"><div class="lbl"><span>Relay</span><small>El que se usa si no hay conexión directa.</small></div><b id="n-relay"></b></div>
+          <div class="row"><div class="lbl"><span>Servidor</span></div><b id="n-server"></b></div>
+        </div>
+        <div class="group">
+          <h3>Conexión con tus computadoras</h3>
+          <div id="n-peers"></div>
+        </div>
+      </div>
+
       <div class="tabpane" id="tab-about" hidden>
         <div class="group">
           <h3>duskshine</h3>
@@ -130,6 +145,7 @@
 </section>
 
 <div id="toast" class="toast" hidden></div>
+<div id="menu" class="menu" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

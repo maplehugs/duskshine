@@ -23,6 +23,7 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/logtail"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 )
 
@@ -187,6 +188,39 @@ func (n *Node) Peers(ctx context.Context) ([]Peer, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// Path is how packets reach a peer: the round trip, and whether they go
+// straight there or bounce through the server's relay.
+type Path struct {
+	Ms     float64 `json:"ms"`
+	Direct bool    `json:"direct"`
+	Relay  string  `json:"relay"` // relay region, when not direct
+}
+
+func (n *Node) Ping(ctx context.Context, peer Peer) (Path, error) {
+	r, err := n.lc.Ping(ctx, peer.IP, tailcfg.PingDisco)
+	if err != nil {
+		return Path{}, err
+	}
+	if r.Err != "" {
+		return Path{}, errors.New(r.Err)
+	}
+	return Path{Ms: r.LatencySeconds * 1000, Direct: r.Endpoint != "", Relay: r.DERPRegionCode}, nil
+}
+
+// Self is this device's address on the mesh and its home relay.
+func (n *Node) Self(ctx context.Context) (ip, relay string, err error) {
+	st, err := n.lc.Status(ctx)
+	if err != nil || st.Self == nil {
+		return "", "", err
+	}
+	for _, a := range st.Self.TailscaleIPs {
+		if a.Is4() {
+			ip = a.String()
+		}
+	}
+	return ip, st.Self.Relay, nil
 }
 
 func (n *Node) FindPeer(ctx context.Context, name string) (Peer, error) {

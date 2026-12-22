@@ -223,6 +223,7 @@ type Device struct {
 	Displays []core.Display `json:"displays"`
 	Display  string         `json:"display"`
 	Apps     []string       `json:"apps"`
+	Path     *core.Path     `json:"path"` // nil if it didn't answer
 }
 
 func (a *App) Devices() ([]Device, error) {
@@ -243,7 +244,15 @@ func (a *App) Devices() ([]Device, error) {
 		if !p.Online {
 			continue
 		}
-		wg.Add(1)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(a.ctx, 2*time.Second)
+			defer cancel()
+			if path, err := n.Ping(ctx, p); err == nil {
+				out[i].Path = &path
+			}
+		}()
 		go func() {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
@@ -257,9 +266,27 @@ func (a *App) Devices() ([]Device, error) {
 	return out, nil
 }
 
+func (a *App) logPath() string { return filepath.Join(a.dir, "duskshine.log") }
+
+type Network struct {
+	IP    string `json:"ip"`
+	Relay string `json:"relay"`
+}
+
+// Network is this computer's place on the mesh, for the Red settings tab.
+func (a *App) Network() (Network, error) {
+	a.mu.Lock()
+	n := a.node
+	a.mu.Unlock()
+	if n == nil {
+		return Network{}, errors.New("todavía conectando a la red")
+	}
+	ip, relay, err := n.Self(a.ctx)
+	return Network{ip, relay}, err
+}
+
 // Connect switches the host to display (if given), pairs if needed and
 // streams; it returns when Moonlight closes.
-func (a *App) logPath() string { return filepath.Join(a.dir, "duskshine.log") }
 
 func (a *App) Connect(name, display, app string) (err error) {
 	log.Printf("connect %s (display %q)", name, display)
