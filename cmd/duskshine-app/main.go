@@ -28,19 +28,25 @@ type App struct {
 	ctx context.Context
 	dir string
 
-	mu      sync.Mutex
-	cfg     core.Config
-	node    *core.Node
-	upErr   string             // last error bringing the node up
-	stop    context.CancelFunc // stops hosting
-	sun     *core.Sunshine
-	hostErr string
+	upMu   sync.Mutex // one bringUp at a time
+	hostMu sync.Mutex // one hosting change at a time; Sunshine takes seconds to start
+
+	mu       sync.Mutex // guards the fields below; never held while waiting on anything
+	cfg      core.Config
+	node     *core.Node
+	upErr    string             // last error bringing the node up
+	stop     context.CancelFunc // stops hosting
+	hostBusy bool               // hosting is starting
+	sun      *core.Sunshine
+	hostErr  string
+	hangUp   context.CancelFunc // ends the current connection
 }
 
 func main() {
 	a := &App{dir: core.Dir()}
 	// The GUI has no console, so everything (ours, tsnet's, Moonlight's) goes to a file.
 	os.MkdirAll(a.dir, 0o700)
+	os.Rename(a.logPath(), filepath.Join(a.dir, "duskshine.old.log")) // the session that failed is usually the previous one
 	if f, err := os.Create(a.logPath()); err == nil {
 		os.Stdout, os.Stderr = f, f
 		log.SetOutput(f)
@@ -54,8 +60,16 @@ func main() {
 		BackgroundColour: &options.RGBA{R: 17, G: 18, B: 22, A: 255},
 		AssetServer:      &assetserver.Options{Assets: ui},
 		OnStartup:        a.startup,
+		OnBeforeClose:    a.beforeClose,
 		OnShutdown:       func(context.Context) { a.shutdown() },
-		Bind:             []any{a},
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: "com.maplehugs.duskshine",
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				runtime.WindowUnminimise(a.ctx)
+				runtime.Show(a.ctx)
+			},
+		},
+		Bind: []any{a},
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -70,38 +84,81 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
+// beforeClose asks first when closing would cut off this computer's hosting.
+func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	a.mu.Lock()
+	hosting := a.stop != nil
+	a.mu.Unlock()
+	if !hosting {
+		return false
+	}
+	msg := "Hosting stops when duskshine closes, and your other computers won't be able to connect to this one. Close it?"
+	if core.Lang == "es" {
+		msg = "Al cerrar duskshine se apaga el hosting y tus otras computadoras no podrán conectarse a esta. ¿Cerrar?"
+	}
+	answer, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "duskshine", Message: msg})
+	return err == nil && answer == "No"
+}
+
 func (a *App) shutdown() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.stop != nil {
-		a.stop()
+	hangUp, stop, n := a.hangUp, a.stop, a.node
+	a.mu.Unlock()
+	if hangUp != nil {
+		hangUp()
 	}
-	if a.node != nil {
-		a.node.Close()
+	if stop != nil {
+		stop()
+	}
+	if n != nil {
+		n.Close()
 	}
 }
 
+// SetLang is the UI telling us its language, for the server's messages and native dialogs.
+func (a *App) SetLang(lang string) { core.Lang = lang }
+
+func (a *App) changed() { runtime.EventsEmit(a.ctx, "changed") }
+
 // bringUp joins the mesh (authKey only on first login) and resumes hosting if it was on.
 func (a *App) bringUp(authKey string) error {
-	n := core.NewNode(a.dir, a.cfg.Server, a.cfg.Name, authKey)
+	a.upMu.Lock()
+	defer a.upMu.Unlock()
+	a.mu.Lock()
+	cfg, up := a.cfg, a.node != nil
+	a.upErr = ""
+	a.mu.Unlock()
+	if up {
+		return nil
+	}
+	defer a.changed()
+	n := core.NewNode(a.dir, cfg.Server, cfg.Name, authKey)
 	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
 	defer cancel()
-	err := n.Up(ctx)
-	a.mu.Lock()
-	if err != nil {
+	if err := n.Up(ctx); err != nil {
+		n.Close()
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = errors.New("the server didn't answer")
+		}
+		log.Printf("joining the network: %v", err)
+		a.mu.Lock()
 		a.upErr = err.Error()
 		a.mu.Unlock()
-		n.Close()
-		runtime.EventsEmit(a.ctx, "changed")
 		return err
 	}
-	a.node, a.upErr = n, ""
-	host := a.cfg.Host
-	a.mu.Unlock()
-	if host {
-		a.SetHosting(true)
+	n.OnDisplay = func(id string) { // a client picked another monitor: remember it
+		a.mu.Lock()
+		a.cfg.HostPrefs.Display = id
+		core.SaveConfig(a.dir, a.cfg)
+		a.mu.Unlock()
+		a.changed()
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.mu.Lock()
+	a.node = n
+	a.mu.Unlock()
+	if cfg.Host {
+		go a.SetHosting(true)
+	}
 	return nil
 }
 
@@ -113,6 +170,10 @@ type State struct {
 	Server        string `json:"server"`
 	Name          string `json:"name"`
 	Hosting       bool   `json:"hosting"`
+	HostBusy      bool   `json:"hostBusy"` // hosting is starting
+	HasSunshine   bool   `json:"hasSunshine"`
+	HasMoonlight  bool   `json:"hasMoonlight"`
+	Version       string `json:"version"`
 	HostError     string `json:"hostError"`
 	DefaultServer string `json:"defaultServer"`
 	LogPath       string `json:"logPath"`
@@ -120,6 +181,7 @@ type State struct {
 	Stream    core.StreamPrefs `json:"stream"`
 	HostPrefs core.HostPrefs   `json:"hostPrefs"`
 	Displays  []core.Display   `json:"displays"` // this computer's, while hosting
+	Active    core.Active      `json:"active"`   // what Sunshine is using right now, while hosting
 	Panel     *Panel           `json:"panel"`    // this computer's Sunshine web UI, while hosting
 }
 
@@ -127,20 +189,21 @@ type Panel struct{ URL, User, Pass string }
 
 func (a *App) State() State {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return State{
+	sun := a.sun
+	st := State{
 		LoggedIn: a.cfg.Email != "", Ready: a.node != nil, Error: a.upErr,
 		Email: a.cfg.Email, Server: a.cfg.Server, Name: a.cfg.Name,
-		Hosting: a.stop != nil, HostError: a.hostErr, DefaultServer: core.DefaultServer, LogPath: a.logPath(),
-		Stream: a.cfg.Stream, HostPrefs: a.cfg.HostPrefs, Displays: a.sun.DisplaysOrNil(), Panel: a.panel(),
+		Hosting: a.stop != nil, HostBusy: a.hostBusy, HostError: a.hostErr,
+		DefaultServer: core.DefaultServer, LogPath: a.logPath(), Version: core.Version,
+		Stream: a.cfg.Stream.Filled(), HostPrefs: a.cfg.HostPrefs,
 	}
-}
-
-func (a *App) panel() *Panel {
-	if a.sun == nil {
-		return nil
+	a.mu.Unlock()
+	st.HasSunshine, st.HasMoonlight = core.HasSunshine(), core.HasMoonlight()
+	if sun != nil {
+		st.Displays, st.Active = sun.Displays(), sun.Active()
+		st.Panel = &Panel{URL: sun.PanelURL(), User: sun.User, Pass: sun.Pass}
 	}
-	return &Panel{URL: a.sun.PanelURL(), User: a.sun.User, Pass: a.sun.Pass}
+	return st
 }
 
 func (a *App) SaveStream(p core.StreamPrefs) error {
@@ -152,6 +215,9 @@ func (a *App) SaveStream(p core.StreamPrefs) error {
 
 // SaveHostPrefs stores the Sunshine settings and restarts Sunshine if hosting.
 func (a *App) SaveHostPrefs(p core.HostPrefs) error {
+	a.hostMu.Lock()
+	defer a.hostMu.Unlock()
+	defer a.changed()
 	a.mu.Lock()
 	a.cfg.HostPrefs = p
 	err := core.SaveConfig(a.dir, a.cfg)
@@ -160,7 +226,6 @@ func (a *App) SaveHostPrefs(p core.HostPrefs) error {
 	if err == nil && sun != nil {
 		err = sun.Restart(p)
 	}
-	runtime.EventsEmit(a.ctx, "changed")
 	return err
 }
 
@@ -185,23 +250,27 @@ func (a *App) Login(server, email, password string) error {
 	a.mu.Unlock()
 	if err := a.bringUp(key); err != nil {
 		a.mu.Lock()
-		a.cfg = core.Config{}
+		a.cfg, a.upErr = core.Config{}, ""
 		a.mu.Unlock()
 		return err
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	return core.SaveConfig(a.dir, a.cfg)
 }
 
 func (a *App) Logout() error {
+	a.HangUp()
+	a.hostMu.Lock() // wait out a Sunshine that is still starting
+	defer a.hostMu.Unlock()
 	a.mu.Lock()
-	n := a.node
-	if a.stop != nil {
-		a.stop()
-		a.stop = nil
-	}
-	a.node, a.cfg, a.upErr = nil, core.Config{}, ""
-	a.sun = nil
+	n, stop := a.node, a.stop
+	a.node, a.cfg, a.upErr, a.hostErr = nil, core.Config{}, "", ""
+	a.stop, a.sun = nil, nil
 	a.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 	if n != nil {
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		n.Logout(ctx) // best effort: the device is forgotten locally either way
@@ -216,6 +285,7 @@ func (a *App) Retry() error {
 }
 
 type Device struct {
+	IP       string         `json:"ip"` // identifies it; names can repeat
 	Name     string         `json:"name"`
 	OS       string         `json:"os"`
 	Online   bool           `json:"online"`
@@ -240,7 +310,7 @@ func (a *App) Devices() ([]Device, error) {
 	out := make([]Device, len(peers))
 	var wg sync.WaitGroup
 	for i, p := range peers {
-		out[i] = Device{Name: p.Name, OS: p.OS, Online: p.Online}
+		out[i] = Device{IP: p.IP.String(), Name: p.Name, OS: p.OS, Online: p.Online}
 		if !p.Online {
 			continue
 		}
@@ -268,6 +338,8 @@ func (a *App) Devices() ([]Device, error) {
 
 func (a *App) logPath() string { return filepath.Join(a.dir, "duskshine.log") }
 
+var errNotUp = errors.New("still connecting to the network")
+
 type Network struct {
 	IP    string `json:"ip"`
 	Relay string `json:"relay"`
@@ -279,78 +351,110 @@ func (a *App) Network() (Network, error) {
 	n := a.node
 	a.mu.Unlock()
 	if n == nil {
-		return Network{}, errors.New("todavía conectando a la red")
+		return Network{}, errNotUp
 	}
 	ip, relay, err := n.Self(a.ctx)
 	return Network{ip, relay}, err
 }
 
 // Connect switches the host to display (if given), pairs if needed and
-// streams; it returns when Moonlight closes.
-
-func (a *App) Connect(name, display, app string) (err error) {
-	log.Printf("connect %s (display %q)", name, display)
+// streams; it returns when Moonlight closes or HangUp is called. The UI follows
+// along through "stage" events.
+func (a *App) Connect(ip, display, app string) (err error) {
+	log.Printf("connect %s (display %q)", ip, display)
+	ctx, cancel := context.WithCancel(a.ctx)
+	defer cancel()
 	defer func() {
+		if ctx.Err() != nil {
+			err = nil // hung up on purpose
+		}
 		if err != nil {
-			log.Printf("connect %s failed: %v", name, err)
+			log.Printf("connect %s failed: %v", ip, err)
 		}
 	}()
 	a.mu.Lock()
-	n, prefs := a.node, a.cfg.Stream
+	n, prefs, busy := a.node, a.cfg.Stream, a.hangUp != nil
+	if n != nil && !busy {
+		a.hangUp = cancel
+	}
 	a.mu.Unlock()
 	if n == nil {
-		return errors.New("todavía conectando a la red")
+		return errNotUp
 	}
-	peer, err := n.FindPeer(a.ctx, name)
+	if busy {
+		return errors.New("already connected to a computer")
+	}
+	defer func() {
+		a.mu.Lock()
+		a.hangUp = nil
+		a.mu.Unlock()
+	}()
+	peer, err := n.FindPeer(ctx, ip)
 	if err != nil {
 		return err
 	}
 	if display != "" {
-		info, err := n.Info(a.ctx, peer)
+		info, err := n.Info(ctx, peer)
 		if err != nil {
 			return err
 		}
 		if info.Display != display {
-			if err := n.SetDisplay(a.ctx, peer, display); err != nil {
+			if err := n.SetDisplay(ctx, peer, display); err != nil {
 				return err
 			}
 		}
 	}
-	return n.Connect(a.ctx, peer, app, prefs)
+	return n.Connect(ctx, peer, app, prefs, func(s core.Stage) { runtime.EventsEmit(a.ctx, "stage", s) })
+}
+
+// HangUp cancels the connection in progress or closes the stream.
+func (a *App) HangUp() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.hangUp != nil {
+		a.hangUp()
+	}
 }
 
 func (a *App) SetHosting(on bool) error {
+	a.hostMu.Lock()
+	defer a.hostMu.Unlock()
+	defer a.changed()
+
+	a.mu.Lock()
+	stop, n := a.stop, a.node
+	a.stop, a.sun, a.hostErr = nil, nil, ""
+	if n == nil { // logged out meanwhile
+		a.mu.Unlock()
+		return errNotUp
+	}
+	a.hostBusy = on
+	a.cfg.Host = on
+	cfg := a.cfg
+	err := core.SaveConfig(a.dir, cfg)
+	a.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if err != nil || !on {
+		return err
+	}
+	a.changed()
+
+	ctx, cancel := context.WithCancel(a.ctx)
+	sun, err := core.StartSunshine(ctx, a.dir, cfg.Name, cfg.HostPrefs)
+	if err == nil {
+		err = n.Host(ctx, sun)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	defer runtime.EventsEmit(a.ctx, "changed")
-	if a.stop != nil {
-		a.stop()
-		a.stop, a.sun = nil, nil
+	a.hostBusy = false
+	if err != nil {
+		cancel()
+		log.Printf("hosting: %v", err)
+		a.hostErr = err.Error()
+		return err
 	}
-	a.hostErr = ""
-	if on && a.node != nil {
-		ctx, cancel := context.WithCancel(a.ctx)
-		sun, err := core.StartSunshine(ctx, a.dir, a.cfg.Name, a.cfg.HostPrefs)
-		if err == nil {
-			err = a.node.Host(ctx, sun)
-		}
-		if err != nil {
-			cancel()
-			a.hostErr = err.Error()
-			return err
-		}
-		a.stop, a.sun = cancel, sun
-		a.node.OnDisplay = func(id string) { // a client picked another monitor: remember it
-			a.mu.Lock()
-			a.cfg.HostPrefs.Display = id
-			core.SaveConfig(a.dir, a.cfg)
-			a.mu.Unlock()
-			runtime.EventsEmit(a.ctx, "changed")
-		}
-	}
-	if a.cfg.Host != on {
-		a.cfg.Host = on
-		return core.SaveConfig(a.dir, a.cfg)
-	}
+	a.stop, a.sun = cancel, sun
 	return nil
 }

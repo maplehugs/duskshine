@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>duskshine</title>
@@ -11,16 +11,16 @@
 <section id="login" class="screen" hidden>
   <form id="login-form" class="login-card" autocomplete="on">
     <div class="brand big"><span class="mark"></span>duskshine</div>
-    <p class="muted">Inicia sesión para ver tus computadoras.</p>
+    <p class="muted">Sign in to see your computers.</p>
     <label>Email<input id="l-email" type="email" required autocomplete="username"></label>
-    <label>Contraseña<input id="l-pass" type="password" required autocomplete="current-password"></label>
+    <label>Password<input id="l-pass" type="password" required autocomplete="current-password"></label>
     <details id="l-adv">
-      <summary>Servidor</summary>
+      <summary>Server</summary>
       <label class="tight"><input id="l-server" type="text" spellcheck="false"></label>
     </details>
     <p id="l-err" class="error" hidden></p>
-    <button id="l-btn" class="btn primary wide" type="submit">Iniciar sesión</button>
-    <p class="muted small center">¿No tienes cuenta? <a href="#" id="l-signup">Crear una</a></p>
+    <button id="l-btn" class="btn primary wide" type="submit">Sign in</button>
+    <p class="muted small center"><span>No account yet?</span> <a href="#" id="l-signup">Create one</a></p>
   </form>
 </section>
 
@@ -28,13 +28,13 @@
 <section id="main" class="screen" hidden>
   <nav class="rail">
     <div class="brand"><span class="mark"></span></div>
-    <button class="nav active" data-page="computers" title="Computadoras">
+    <button class="nav active" data-page="computers" title="Computers">
       <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-      <span>Computadoras</span>
+      <span>Computers</span>
     </button>
-    <button class="nav" data-page="settings" title="Ajustes">
+    <button class="nav" data-page="settings" title="Settings">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-      <span>Ajustes</span>
+      <span>Settings</span>
     </button>
     <div class="spacer"></div>
     <button class="avatar" id="avatar" title=""></button>
@@ -46,9 +46,9 @@
     <!-- computers -->
     <div class="page" id="page-computers">
       <header class="top">
-        <h1>Computadoras</h1>
-        <input id="search" class="search" type="search" placeholder="Buscar">
-        <button class="btn ghost icon" id="refresh" title="Actualizar">
+        <h1>Computers</h1>
+        <input id="search" class="search" type="search" placeholder="Search" aria-label="Search">
+        <button class="btn ghost icon" id="refresh" title="Refresh" aria-label="Refresh">
           <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>
         </button>
       </header>
@@ -58,70 +58,78 @@
           <div class="tp-name" id="tp-name"></div>
           <div class="tp-sub" id="tp-sub"></div>
         </div>
-        <label class="switch"><input type="checkbox" id="host-toggle"><span></span></label>
+        <button class="btn ghost" id="get-sunshine" hidden>Get Sunshine</button>
+        <label class="switch"><input type="checkbox" id="host-toggle" aria-label="Hosting"><span></span></label>
       </div>
 
       <div class="grid" id="grid"></div>
+      <p class="muted" id="loading" hidden>Looking for your computers…</p>
+      <p class="muted" id="nomatch" hidden>No computer matches your search.</p>
       <div class="empty" id="empty" hidden>
-        <p class="empty-title">Todavía no hay otras computadoras</p>
-        <p class="muted">Instala duskshine en la pc que quieres usar desde lejos, inicia sesión con esta misma cuenta y activa <b>Hosting</b>.</p>
+        <p class="empty-title">No other computers yet</p>
+        <p class="muted">Open duskshine on the computer you want to reach, sign in with this same account and turn on Hosting.</p>
       </div>
     </div>
 
     <!-- settings -->
     <div class="page" id="page-settings" hidden>
-      <header class="top"><h1>Ajustes</h1></header>
+      <header class="top"><h1>Settings</h1></header>
       <nav class="tabs">
-        <button class="tab active" data-tab="account">Cuenta</button>
-        <button class="tab" data-tab="client">Cliente</button>
+        <button class="tab active" data-tab="account">Account</button>
+        <button class="tab" data-tab="client">Client</button>
         <button class="tab" data-tab="host">Host</button>
-        <button class="tab" data-tab="network">Red</button>
-        <button class="tab" data-tab="about">Acerca de</button>
+        <button class="tab" data-tab="network">Network</button>
+        <button class="tab" data-tab="about">About</button>
       </nav>
 
       <div class="tabpane" id="tab-account">
         <div class="group">
-          <h3>Cuenta</h3>
+          <h3>Account</h3>
           <div class="row"><div class="lbl"><span>Email</span></div><b id="s-email"></b></div>
-          <div class="row"><div class="lbl"><span>Servidor</span></div><b id="s-server"></b></div>
-          <div class="row"><div class="lbl"><span>Esta computadora</span><small>Así la ven tus otras computadoras.</small></div><b id="s-name"></b></div>
+          <div class="row"><div class="lbl"><span>Server</span></div><b id="s-server"></b></div>
+          <div class="row"><div class="lbl"><span>This computer</span><small>The name your other computers see.</small></div><b id="s-name"></b></div>
         </div>
         <div class="group">
-          <h3>Administrar</h3>
-          <div class="row"><div class="lbl"><span>Dispositivos y contraseña</span><small>Se abren en la página del servidor.</small></div><button class="btn ghost" id="s-portal">Abrir</button></div>
-          <div class="row"><div class="lbl"><span>Cerrar sesión</span><small>Esta computadora sale de tu cuenta.</small></div><button class="btn danger" id="s-logout">Cerrar sesión</button></div>
+          <h3>App</h3>
+          <div class="row"><div class="lbl"><span>Language</span></div><select id="s-lang" aria-label="Language"></select></div>
+        </div>
+        <div class="group">
+          <h3>Manage</h3>
+          <div class="row"><div class="lbl"><span>Devices and password</span><small>Opens the server's web page.</small></div><button class="btn ghost" id="s-portal">Open</button></div>
+          <div class="row"><div class="lbl"><span>Sign out</span><small>Removes this computer from your account.</small></div><button class="btn danger" id="s-logout">Sign out</button></div>
         </div>
       </div>
 
       <div class="tabpane" id="tab-client" hidden>
-        <p class="muted small intro">Ajustes de Moonlight al conectarte a otra computadora. <b>Como en Moonlight</b> deja lo que ya tengas configurado allá.</p>
+        <p class="muted small intro">Used when you connect to another computer.</p>
         <div id="stream-opts"></div>
         <div class="group">
-          <h3>Más</h3>
-          <div class="row"><div class="lbl"><span>Todos los ajustes de Moonlight</span><small>Mapeo de controles, idioma y lo demás.</small></div><button class="btn ghost" id="s-moonlight">Abrir Moonlight</button></div>
+          <h3>More</h3>
+          <div class="row"><div class="lbl"><span>Default settings</span><small>1080p, 60 fps, 20 Mbps and everything else as it came.</small></div><button class="btn ghost" id="s-reset">Reset</button></div>
+          <div class="row"><div class="lbl"><span>Controller mapping</span><small>It lives in Moonlight. The settings above replace Moonlight's own.</small></div><button class="btn ghost" id="s-moonlight">Open Moonlight</button></div>
         </div>
       </div>
 
       <div class="tabpane" id="tab-host" hidden>
         <div class="group">
           <h3>Hosting</h3>
-          <div class="row"><div class="lbl"><span>Permitir conexiones a esta computadora</span><small>Solo tus computadoras pueden conectarse. Sigue activado la próxima vez que abras duskshine.</small></div><label class="switch"><input type="checkbox" id="s-host"><span></span></label></div>
+          <div class="row"><div class="lbl"><span>Allow connections to this computer</span><small>Only your own computers can connect. Stays on the next time you open duskshine.</small></div><label class="switch"><input type="checkbox" id="s-host" aria-label="Hosting"><span></span></label></div>
           <p class="error" id="s-hosterr" hidden></p>
         </div>
         <div id="host-opts"></div>
-        <p class="muted small intro">Usa tus apps y tu configuración de Sunshine si ya lo tenías instalado.</p>
+        <p class="muted small intro">If you already use Sunshine, your apps and settings carry over.</p>
       </div>
 
       <div class="tabpane" id="tab-network" hidden>
-        <p class="muted small intro">Tus computadoras se conectan directo entre ellas, cifrado con WireGuard. Si una red bloquea la conexión directa, el tráfico pasa cifrado por el relay del servidor.</p>
+        <p class="muted small intro">Your computers connect straight to each other, encrypted with WireGuard. If a network blocks that, traffic goes through a relay, still encrypted.</p>
         <div class="group">
-          <h3>Esta computadora</h3>
-          <div class="row"><div class="lbl"><span>Dirección en tu red</span><small>Solo la ven tus computadoras.</small></div><b id="n-ip"></b></div>
-          <div class="row"><div class="lbl"><span>Relay</span><small>El que se usa si no hay conexión directa.</small></div><b id="n-relay"></b></div>
-          <div class="row"><div class="lbl"><span>Servidor</span></div><b id="n-server"></b></div>
+          <h3>This computer</h3>
+          <div class="row"><div class="lbl"><span>Address on your network</span><small>Only your computers can see it.</small></div><b id="n-ip"></b></div>
+          <div class="row"><div class="lbl"><span>Relay</span><small>Used when there is no direct connection.</small></div><b id="n-relay"></b></div>
+          <div class="row"><div class="lbl"><span>Server</span></div><b id="n-server"></b></div>
         </div>
         <div class="group">
-          <h3>Conexión con tus computadoras</h3>
+          <h3>Connection to your computers</h3>
           <div id="n-peers"></div>
         </div>
       </div>
@@ -129,23 +137,25 @@
       <div class="tabpane" id="tab-about" hidden>
         <div class="group">
           <h3>duskshine</h3>
-          <div class="row"><div class="lbl"><span>Código fuente</span><small>Libre y abierto, GPL-3.0.</small></div><button class="btn ghost" data-url="https://github.com/maplehugs/duskshine">GitHub</button></div>
-          <div class="row"><div class="lbl"><span>Reportar un problema</span><small>Adjunta el registro si algo no conecta.</small></div><button class="btn ghost" data-url="https://github.com/maplehugs/duskshine/issues">Abrir</button></div>
-          <div class="row"><div class="lbl"><span>Registro</span><small id="s-log"></small></div><button class="btn ghost" id="s-openlog">Abrir</button></div>
+          <div class="row"><div class="lbl"><span>Version</span></div><b id="s-version"></b></div>
+          <div class="row"><div class="lbl"><span>Source code</span><small>Free and open, GPL-3.0.</small></div><button class="btn ghost" data-url="https://github.com/maplehugs/duskshine">GitHub</button></div>
+          <div class="row"><div class="lbl"><span>Report a problem</span><small>Attach the log if something won't connect.</small></div><button class="btn ghost" data-url="https://github.com/maplehugs/duskshine/issues">Open</button></div>
+          <div class="row"><div class="lbl"><span>Log</span><small id="s-log"></small></div><button class="btn ghost" id="s-openlog">Open</button></div>
         </div>
         <div class="group">
-          <h3>Hecho con</h3>
-          <div class="row"><div class="lbl"><span>Sunshine</span><small>Host de streaming, LizardByte.</small></div><button class="btn ghost" data-url="https://github.com/LizardByte/Sunshine">Ver</button></div>
-          <div class="row"><div class="lbl"><span>Moonlight</span><small>Cliente de streaming.</small></div><button class="btn ghost" data-url="https://moonlight-stream.org">Ver</button></div>
-          <div class="row"><div class="lbl"><span>Tailscale y headscale</span><small>La red privada entre tus equipos.</small></div><button class="btn ghost" data-url="https://github.com/juanfont/headscale">Ver</button></div>
+          <h3>Built with</h3>
+          <div class="row"><div class="lbl"><span>Sunshine</span><small>Streaming host.</small></div><button class="btn ghost" data-url="https://github.com/LizardByte/Sunshine">View</button></div>
+          <div class="row"><div class="lbl"><span>Moonlight</span><small>Streaming client.</small></div><button class="btn ghost" data-url="https://moonlight-stream.org">View</button></div>
+          <div class="row"><div class="lbl"><span>Tailscale and headscale</span><small>The private network between your devices.</small></div><button class="btn ghost" data-url="https://github.com/juanfont/headscale">View</button></div>
         </div>
       </div>
     </div>
   </div>
 </section>
 
-<div id="toast" class="toast" hidden></div>
-<div id="menu" class="menu" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="menu" class="menu" role="menu" hidden></div>
+<script src="es.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
