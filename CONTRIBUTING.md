@@ -14,6 +14,23 @@ a fix, open an issue first so we can agree on the approach.
 | `mobile/` | What the [Android app](https://github.com/maplehugs/duskshine-android) calls, through gomobile. |
 | `deploy/` | Docker Compose setup for the server. |
 
+## Build
+
+You need the Go version in [go.mod](go.mod). When you run a build, duskshine uses the
+Sunshine and Moonlight in `sunshine/` and `moonlight/` next to it, or the ones
+installed on the system.
+
+```sh
+go build ./cmd/duskshine            # CLI
+go build ./cmd/duskshine-server     # server
+
+# desktop app on Linux, needs the GTK 3 and WebKitGTK 4.1 headers
+go build -tags desktop,production,webkit2_41 ./cmd/duskshine-app
+
+# desktop app for Windows, from any OS
+GOOS=windows CGO_ENABLED=0 go build -tags desktop,production -ldflags "-H windowsgui" ./cmd/duskshine-app
+```
+
 ## Test
 
 ```sh
