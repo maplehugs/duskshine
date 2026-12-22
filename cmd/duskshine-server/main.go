@@ -33,6 +33,9 @@ type user struct {
 	Hash    []byte    `json:"hash"`
 	HSID    string    `json:"hs_id"` // headscale user id
 	Created time.Time `json:"created,omitempty"`
+	// Machines maps a device's machine-id hash to the preauth key it last
+	// enrolled with, so enrolling the same pc again replaces its old node.
+	Machines map[string]string `json:"machines,omitempty"`
 }
 
 type server struct {
@@ -160,7 +163,7 @@ func (s *server) createAccount(email, password, ip string) (int, string) {
 // account's headscale user. Accounts are made on the web page, not here.
 func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	var req struct{ Email, Password string }
+	var req struct{ Email, Password, Machine, Host string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		httpErr(w, http.StatusBadRequest, "bad json")
 		return
@@ -189,11 +192,33 @@ func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key, err := s.hsPreAuthKey(u.HSID)
+	key, keyID, err := s.hsPreAuthKey(u.HSID)
 	if err != nil {
 		log.Printf("preauthkey: %v", err)
 		httpErr(w, http.StatusBadGateway, "control server error")
 		return
+	}
+	if m := req.Machine; m != "" && len(m) <= 64 {
+		s.mu.Lock()
+		old := s.users[email].Machines[m]
+		u := s.users[email]
+		if u.Machines == nil {
+			u.Machines = map[string]string{}
+		}
+		u.Machines[m] = keyID
+		s.users[email] = u
+		err := s.save()
+		s.mu.Unlock()
+		if err != nil {
+			log.Printf("save: %v", err)
+		}
+		if old != "" {
+			s.dropNodes(u.HSID, func(keyID, _ string, _ bool) bool { return keyID == old })
+		} else if h := req.Host; h != "" && !strings.EqualFold(h, "localhost") {
+			// first enroll since we track machines: its earlier copies are the
+			// offline nodes with the same hostname
+			s.dropNodes(u.HSID, func(_, host string, online bool) bool { return !online && strings.EqualFold(host, h) })
+		}
 	}
 	writeJSON(w, map[string]string{"auth_key": key})
 }
@@ -233,13 +258,14 @@ func (s *server) hsCreateUser(email string) (string, error) {
 	return out.User.ID, err
 }
 
-func (s *server) hsPreAuthKey(userID string) (string, error) {
+func (s *server) hsPreAuthKey(userID string) (key, id string, err error) {
 	var out struct {
 		PreAuthKey struct {
 			Key string `json:"key"`
+			ID  string `json:"id"`
 		} `json:"preAuthKey"`
 	}
-	err := s.hsCall("POST", "/api/v1/preauthkey", map[string]any{
+	err = s.hsCall("POST", "/api/v1/preauthkey", map[string]any{
 		"user":       userID,
 		"reusable":   false,
 		"ephemeral":  false,
@@ -248,7 +274,32 @@ func (s *server) hsPreAuthKey(userID string) (string, error) {
 	if err == nil && out.PreAuthKey.Key == "" {
 		err = errors.New("empty key")
 	}
-	return out.PreAuthKey.Key, err
+	return out.PreAuthKey.Key, out.PreAuthKey.ID, err
+}
+
+// dropNodes deletes the account's nodes that match: the old entries of a pc
+// that just enrolled again.
+func (s *server) dropNodes(userID string, match func(keyID, host string, online bool) bool) {
+	var out struct {
+		Nodes []struct {
+			ID, Name   string // Name is the hostname the device reported
+			Online     bool
+			User       struct{ ID string }
+			PreAuthKey struct{ ID string }
+		}
+	}
+	if err := s.hsCall("GET", "/api/v1/node", nil, &out); err != nil {
+		log.Printf("list nodes: %v", err)
+		return
+	}
+	for _, n := range out.Nodes {
+		if n.User.ID == userID && match(n.PreAuthKey.ID, n.Name, n.Online) {
+			log.Printf("replacing old node %s (%s)", n.ID, n.Name)
+			if err := s.hsCall("DELETE", "/api/v1/node/"+url.PathEscape(n.ID), nil, &struct{}{}); err != nil {
+				log.Printf("delete node %s: %v", n.ID, err)
+			}
+		}
+	}
 }
 
 func (s *server) hsCall(method, path string, body, out any) error {

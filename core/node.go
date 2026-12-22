@@ -100,7 +100,8 @@ func SaveConfig(dir string, c Config) error {
 // Enroll trades email/password for a one-shot mesh auth key.
 // Accounts are created on the server's web page.
 func Enroll(ctx context.Context, server, email, password string) (string, error) {
-	b, _ := json.Marshal(map[string]any{"email": email, "password": password})
+	host, _ := os.Hostname()
+	b, _ := json.Marshal(map[string]any{"email": email, "password": password, "machine": machineID(), "host": host})
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(server, "/")+"/ds/enroll", bytes.NewReader(b))
 	if err != nil {
 		return "", err

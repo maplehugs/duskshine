@@ -19,3 +19,16 @@ func TestStreamArgs(t *testing.T) {
 		t.Fatalf("bad resolution passed: %v", a)
 	}
 }
+
+func TestPickApp(t *testing.T) {
+	for in, want := range map[string]string{
+		"1. Izquierda (HDMI)\r\n2. Derecha (DP)\r\n":                 "1. Izquierda (HDMI)",
+		"1. Izquierda (HDMI)\r\nEscritorio\r\nSteam Big Picture\r\n": "Escritorio",
+		"Steam Big Picture\nDesktop\n":                               "Desktop",
+		"":                                                           "",
+	} {
+		if got := pickApp(in); got != want {
+			t.Errorf("pickApp(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

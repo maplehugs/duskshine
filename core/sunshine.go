@@ -59,7 +59,7 @@ type Display struct {
 var managedKeys = map[string]bool{
 	"sunshine_name": true, "bind_address": true, "port": true, "origin_web_ui_allowed": true, "upnp": true,
 	"system_tray": true, "file_state": true, "credentials_file": true, "pkey": true, "cert": true, "log_path": true,
-	"csrf_allowed_origins": true, "output_name": true, "encoder": true, "capture": true,
+	"csrf_allowed_origins": true, "output_name": true, "encoder": true, "capture": true, "file_apps": true,
 }
 
 // userSunshineConf is where a regular Sunshine install keeps its settings.
@@ -119,13 +119,24 @@ func (s *Sunshine) conf() string { return filepath.Join(s.dir, "sunshine.conf") 
 
 func (s *Sunshine) writeConf() error {
 	var lines []string
+	userApps := filepath.Join(filepath.Dir(userSunshineConf()), "apps.json")
 	if b, err := os.ReadFile(userSunshineConf()); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
-			k, _, ok := strings.Cut(l, "=")
-			if ok && !managedKeys[strings.TrimSpace(k)] && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			k, v, ok := strings.Cut(l, "=")
+			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+			if k == "file_apps" && v != "" {
+				userApps = v
+				if !filepath.IsAbs(v) {
+					userApps = filepath.Join(filepath.Dir(userSunshineConf()), v)
+				}
+			}
+			if ok && !managedKeys[k] && !strings.HasPrefix(strings.TrimSpace(l), "#") {
 				lines = append(lines, strings.TrimSpace(l))
 			}
 		}
+	}
+	if err := writeApps(filepath.Join(s.dir, "apps.json"), userApps); err != nil {
+		return err
 	}
 	sd := s.dir
 	lines = append(lines,
@@ -140,6 +151,7 @@ func (s *Sunshine) writeConf() error {
 		"pkey = "+filepath.Join(sd, "pkey.pem"),
 		"cert = "+filepath.Join(sd, "cert.pem"),
 		"log_path = "+filepath.Join(sd, "sunshine.log"),
+		"file_apps = "+filepath.Join(sd, "apps.json"),
 	)
 	for k, v := range map[string]string{"output_name": s.prefs.Display, "encoder": s.prefs.Encoder, "capture": s.prefs.Capture} {
 		if v = strings.TrimSpace(v); v != "" && !strings.ContainsAny(v, "\r\n") {
@@ -147,6 +159,35 @@ func (s *Sunshine) writeConf() error {
 		}
 	}
 	return os.WriteFile(s.conf(), []byte("# written by duskshine on every start\n"+strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
+// DesktopApp is the plain desktop session every duskshine host offers first,
+// so connecting never runs one of the user's apps (with its prep commands) by surprise.
+const DesktopApp = "Escritorio"
+
+// writeApps puts DesktopApp in front of the user's own Sunshine apps.
+func writeApps(path, userApps string) error {
+	var doc struct {
+		Env  map[string]any   `json:"env"`
+		Apps []map[string]any `json:"apps"`
+	}
+	if b, err := os.ReadFile(userApps); err == nil {
+		json.Unmarshal(b, &doc) // a broken file just means no extra apps
+	}
+	apps := []map[string]any{{"name": DesktopApp, "image-path": "desktop.png"}}
+	for _, a := range doc.Apps {
+		if n, _ := a["name"].(string); !strings.EqualFold(n, DesktopApp) && !strings.EqualFold(n, "Desktop") {
+			apps = append(apps, a)
+		}
+	}
+	if doc.Env == nil {
+		doc.Env = map[string]any{}
+	}
+	b, err := json.MarshalIndent(map[string]any{"env": doc.Env, "apps": apps}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
 }
 
 // start runs the process and waits for its web API; s.mu must be held.

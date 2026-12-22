@@ -43,16 +43,35 @@ func (n *Node) Connect(ctx context.Context, peer Peer, app string, prefs StreamP
 			return err
 		}
 	}
-	if app == "" { // the host's first app
+	if app == "" {
 		out, err := exec.CommandContext(ctx, ml, "list", addr).Output()
 		if err != nil {
 			return fmt.Errorf("listing apps: %w", err)
 		}
-		app, _, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
+		app = pickApp(string(out))
 	}
 	cmd := exec.CommandContext(ctx, ml, append(append([]string{"stream"}, prefs.Args()...), addr, app)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// pickApp chooses from `moonlight list` output (CRLF on Windows): the plain
+// desktop if the host has one, otherwise its first app.
+func pickApp(list string) string {
+	var first string
+	for _, l := range strings.Split(list, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if strings.EqualFold(l, DesktopApp) || strings.EqualFold(l, "Desktop") {
+			return l
+		}
+		if first == "" {
+			first = l
+		}
+	}
+	return first
 }
 
 // MoonlightAddr is how Moonlight should be pointed at a forwarded host.
